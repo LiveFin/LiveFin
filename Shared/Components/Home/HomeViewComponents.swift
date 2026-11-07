@@ -2,6 +2,8 @@
 //  HomeViewComponents.swift
 //  LiveFin
 //
+//  Created by KPGamingz on 7/18/26.
+//
 
 import SwiftUI
 
@@ -158,13 +160,16 @@ struct SectionHeader: View {
     var body: some View {
         Text(title)
             #if os(tvOS)
-            .font(.system(size: 40, weight: .bold))
+            .font(.system(size: 30, weight: .bold))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 60)
+            .padding(.bottom, 12)
             #else
             .font(.title2).bold()
-            #endif
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal)
             .padding(.bottom, 12)
+            #endif
     }
 }
 
@@ -215,10 +220,18 @@ struct HorizontalProgramsRow: View {
                     #endif
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, rowHorizontalPadding)
             .padding(.vertical, rowVerticalPadding)
         }
         .padding(.vertical, -rowVerticalPadding)
+    }
+
+    private var rowHorizontalPadding: CGFloat {
+        #if os(tvOS)
+        60
+        #else
+        16
+        #endif
     }
 
     private var rowSpacing: CGFloat {
@@ -243,13 +256,18 @@ struct HorizontalProgramsRow: View {
 struct HorizontalChannelsRow: View {
     let channels: [JFChannel]
     @EnvironmentObject private var appState: AppState
+    #if os(tvOS)
+    @EnvironmentObject private var coordinator: GlobalPlayerCoordinator
+    #endif
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .center, spacing: channelSpacing) {
                 ForEach(Array(channels.enumerated()), id: \.offset) { index, channel in
                     #if os(tvOS)
-                    NavigationLink(destination: TVPlayerView(channel: channel).environmentObject(appState)) {
+                    Button {
+                        coordinator.startChannelPlayback(channel, appState: appState, fullScreen: true)
+                    } label: {
                         channelCardContent(for: channel, index: index)
                     }
                     .buttonStyle(TVPlainCardButtonStyle())
@@ -261,10 +279,18 @@ struct HorizontalChannelsRow: View {
                     #endif
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, channelHorizontalPadding)
             .padding(.vertical, 16)
             .frame(minHeight: rowMinHeight)
         }
+    }
+
+    private var channelHorizontalPadding: CGFloat {
+        #if os(tvOS)
+        60
+        #else
+        16
+        #endif
     }
 
     private var channelSpacing: CGFloat {
@@ -337,8 +363,6 @@ struct HorizontalChannelsRow: View {
         #endif
     }
     private var iconCornerRadius: CGFloat {
-        // tvOS uses 16pt on a 220pt icon; keep the same proportion on iOS
-        // instead of 16pt flat, which looked disproportionately rounded at 84pt.
         #if os(tvOS)
         16
         #else
@@ -346,8 +370,6 @@ struct HorizontalChannelsRow: View {
         #endif
     }
     private var iconBlurRadius: CGFloat {
-        // tvOS uses 32pt blur on a 220pt icon; scale that same ratio down for
-        // iOS's smaller icon instead of reusing 32pt, which over-blurred it.
         #if os(tvOS)
         32
         #else
@@ -378,11 +400,6 @@ struct ProgramCard: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var vm: HomeViewModel
 
-    /// The row assigns .portrait to movies by default (typical poster shape). But
-    /// some Live TV movies only have a landscape/backdrop-style image from the
-    /// guide data provider — forcing those into a tall portrait frame leaves a
-    /// heavily letterboxed card. When we know (via PrimaryImageAspectRatio) that
-    /// a movie's actual art is landscape, size the card as landscape instead.
     private var effectiveStyle: RowStyle {
         guard style == .portrait, program.isLikelyMovie, program.primaryImageIsLandscape else {
             return style
@@ -509,21 +526,21 @@ struct ProgramCard: View {
     }
     private var titleFont: Font {
         #if os(tvOS)
-        .system(size: 30, weight: .semibold)
+        .system(size: 24, weight: .semibold)
         #else
         .headline
         #endif
     }
     private var subtitleFont: Font {
         #if os(tvOS)
-        .system(size: 22)
+        .system(size: 19)
         #else
         .subheadline
         #endif
     }
     private var captionFont: Font {
         #if os(tvOS)
-        .system(size: 20)
+        .system(size: 17)
         #else
         .caption
         #endif
@@ -598,39 +615,21 @@ struct ProgramCard: View {
             return String(format: "S%02dE%02d", s, e)
         }()
         if let ep = program.episodeTitle, !ep.isEmpty {
-            return seasonEpisode.map { "\($0) • \(ep)" } ?? ep
+            if let se = seasonEpisode { return "\(se) • \(ep)" }
+            return ep
         }
         return seasonEpisode
     }
 
     private var timeLine: String? {
-        guard let start = program.startDate else { return nil }
-        let end: Date? = {
-            if let e = program.endDate { return e }
-            if let t = program.runTimeTicks { return start.addingTimeInterval(TimeInterval(Double(t) / 10_000_000.0)) }
-            return nil
-        }()
-        guard let end else { return nil }
-        return "\(start.formatted(date: .omitted, time: .shortened)) – \(end.formatted(date: .omitted, time: .shortened))"
+        guard let start = program.startDate, let end = program.endDate else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        return "\(formatter.string(from: start)) - \(formatter.string(from: end))"
     }
 
     private var channelLine: String {
-        (program.channelName ?? vm.channelName(for: program.channelId)) ?? "Unknown channel"
-    }
-
-    private var progressRatio: Double? {
-        guard let start = program.startDate else { return nil }
-        let end: Date? = {
-            if let e = program.endDate { return e }
-            if let t = program.runTimeTicks { return start.addingTimeInterval(TimeInterval(Double(t) / 10_000_000.0)) }
-            return nil
-        }()
-        guard let end else { return nil }
-        let now = Date()
-        guard start <= now, now <= end else { return nil }
-        let total = end.timeIntervalSince(start)
-        guard total > 1 else { return nil }
-        return min(max(now.timeIntervalSince(start) / total, 0), 1)
+        program.channelName ?? "Live TV"
     }
 
     private var isRecording: Bool {
@@ -654,18 +653,26 @@ struct ProgramCard: View {
 
     private var recordingIconFont: Font {
         #if os(tvOS)
-        .system(size: 30)
+        .system(size: 26)
         #else
-        .system(size: 16)
+        .caption
         #endif
     }
 
     private var recordingIconPadding: CGFloat {
         #if os(tvOS)
-        14
+        12
         #else
         6
         #endif
+    }
+
+    private var progressRatio: Double? {
+        guard let start = program.startDate, let end = program.endDate else { return nil }
+        let total = end.timeIntervalSince(start)
+        guard total > 0 else { return nil }
+        let elapsed = Date().timeIntervalSince(start)
+        return min(max(elapsed / total, 0), 1)
     }
 }
 
@@ -675,8 +682,10 @@ struct HorizontalLibraryItemsRow: View {
     let items: [JFItemDto]
     let style: RowStyle
     var playDirectly: Bool = false
-    
     @EnvironmentObject private var appState: AppState
+    #if os(tvOS)
+    @EnvironmentObject private var coordinator: GlobalPlayerCoordinator
+    #endif
     @State private var streamContext: HomeStreamContext? = nil
 
     var body: some View {
@@ -685,6 +694,9 @@ struct HorizontalLibraryItemsRow: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     if playDirectly {
                         Button {
+                            #if os(tvOS)
+                            coordinator.closePlayback(appState: appState)
+                            #endif
                             streamContext = HomeStreamContext(playlist: [item], startIndex: 0)
                         } label: {
                             LibraryItemCard(item: item, style: style)
@@ -712,7 +724,7 @@ struct HorizontalLibraryItemsRow: View {
                     }
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, rowHorizontalPadding)
             .padding(.vertical, rowVerticalPadding)
         }
         .padding(.vertical, -rowVerticalPadding)
@@ -730,6 +742,14 @@ struct HorizontalLibraryItemsRow: View {
             .environmentObject(appState)
             #endif
         }
+    }
+
+    private var rowHorizontalPadding: CGFloat {
+        #if os(tvOS)
+        60
+        #else
+        16
+        #endif
     }
 
     private var libraryRowSpacing: CGFloat {
@@ -772,50 +792,29 @@ struct LibraryItemCard: View {
             ZStack(alignment: .bottomLeading) {
                 Color.homeSecondaryBackground
                     .frame(width: imageWidth, height: imageHeight)
-                
-                Group {
-                    if style == .landscape || style == .landscapeLarge {
-                        if let backdropTag = item.backdropImageTag,
-                           let url = URL(string: "\(base)/Items/\(item.Id)/Images/Backdrop/0?tag=\(backdropTag)&maxWidth=\(fetchMaxWidth)&ApiKey=\(appState.apiKey)") {
-                            CachedAsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image): renderImage(image: image)
-                                case .failure, .empty: fallbackImage
-                                @unknown default: fallbackImage
-                                }
-                            }
-                        } else if let primaryTag = item.primaryImageTag,
-                                  let url = URL(string: "\(base)/Items/\(item.Id)/Images/Primary?tag=\(primaryTag)&maxWidth=\(fetchMaxWidth)&ApiKey=\(appState.apiKey)") {
-                            CachedAsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image): renderImage(image: image)
-                                case .failure, .empty: fallbackImage
-                                @unknown default: fallbackImage
-                                }
-                            }
-                        } else {
+
+                let primaryTag = item.effectivePrimaryImageTag
+                let backdropTag = item.effectiveBackdropImageTag
+                let tag = (style == .portrait) ? primaryTag : (backdropTag ?? primaryTag)
+                let imageType = (style == .portrait) ? "Primary" : (backdropTag != nil ? "Backdrop/0" : "Primary")
+                let imageItemId = item.effectiveImageItemId
+
+                if let tag = tag,
+                   let url = URL(string: "\(base)/Items/\(imageItemId)/Images/\(imageType)?tag=\(tag)&maxWidth=\(fetchMaxWidth)") {
+                    CachedAsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            renderImage(image: image)
+                        case .failure, .empty:
                             fallbackImage
-                        }
-                    } else {
-                        let imageItemId = item.effectiveImageItemId
-                        let tag = item.effectivePrimaryImageTag
-                        if let primaryTag = tag,
-                           let url = URL(string: "\(base)/Items/\(imageItemId)/Images/Primary?tag=\(primaryTag)&maxWidth=\(fetchMaxWidth)&ApiKey=\(appState.apiKey)") {
-                            CachedAsyncImage(url: url) { phase in
-                                switch phase {
-                                case .success(let image): renderImage(image: image)
-                                case .failure, .empty: fallbackImage
-                                @unknown default: fallbackImage
-                                }
-                            }
-                        } else {
+                        @unknown default:
                             fallbackImage
                         }
                     }
+                } else {
+                    fallbackImage
                 }
-                .frame(width: imageWidth, height: imageHeight)
-                .clipped()
-                
+
                 if let progress = progressRatio, progress > 0, progress < 1 {
                     ZStack(alignment: .leading) {
                         Rectangle()
@@ -931,21 +930,21 @@ struct LibraryItemCard: View {
     }
     private var titleFont: Font {
         #if os(tvOS)
-        .system(size: 30, weight: .semibold)
+        .system(size: 24, weight: .semibold)
         #else
         .headline
         #endif
     }
     private var subtitleFont: Font {
         #if os(tvOS)
-        .system(size: 22)
+        .system(size: 19)
         #else
         .subheadline
         #endif
     }
     private var captionFont: Font {
         #if os(tvOS)
-        .system(size: 20)
+        .system(size: 17)
         #else
         .caption
         #endif

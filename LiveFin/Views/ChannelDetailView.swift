@@ -678,7 +678,7 @@ struct ChannelDetailView: View {
         defer { self.isLoading = false }
 
         let now = Date()
-        let later = Calendar.current.date(byAdding: .day, value: 1, to: now)!
+        let later = Calendar.current.date(byAdding: .day, value: 14, to: now)!
         let isoBasic = ISO8601DateFormatter()
         isoBasic.formatOptions = [.withInternetDateTime]
         let nowStr = isoBasic.string(from: now)

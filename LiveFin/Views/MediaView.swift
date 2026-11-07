@@ -17,6 +17,10 @@ struct MediaItemDetailView: View {
     @EnvironmentObject var appState: AppState
     @StateObject private var viewModel = MediaItemDetailViewModel()
     
+    #if os(iOS)
+    @StateObject private var downloadManager = DownloadManager.shared // ADDED Download Manager (iOS Only)
+    #endif
+    
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     
@@ -202,17 +206,46 @@ struct MediaItemDetailView: View {
     @ViewBuilder private var actionButtons: some View {
         if item.Type == "Movie" || item.Type == "Recording" {
             let isResume = (item.UserData?.PlaybackPositionTicks ?? 0) > 0
-            Button {
-                viewModel.playMovie(item: item)
-            } label: {
-                Label(isResume ? "Resume" : "Play", systemImage: "play.fill")
-                    .font(.headline.bold())
-                    .foregroundColor(playButtonForegroundColor)
-                    .frame(width: 180, height: 50)
-                    .background(playButtonBackgroundColor)
-                    .glassEffect(in: .rect(cornerRadius: 25.0))
+            
+            HStack(spacing: 16) {
+                Button {
+                    viewModel.playMovie(item: item)
+                } label: {
+                    Label(isResume ? "Resume" : "Play", systemImage: "play.fill")
+                        .font(.headline.bold())
+                        .foregroundColor(playButtonForegroundColor)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(playButtonBackgroundColor)
+                        .glassEffect(in: .rect(cornerRadius: 25.0))
+                }
+                
+                #if os(iOS)
+                // ADDED: Single Item Download Button (iOS Only)
+                let isDownloaded = downloadManager.downloadedItems.contains(where: { $0.id == item.Id })
+                let progress = downloadManager.activeDownloads[item.Id]
+                
+                Button {
+                    if !isDownloaded && progress == nil {
+                        downloadManager.download(item: item, appState: appState)
+                    }
+                } label: {
+                    if isDownloaded {
+                        Image(systemName: "checkmark.circle.fill")
+                    } else if let p = progress {
+                        ProgressView(value: p).progressViewStyle(CircularProgressViewStyle())
+                    } else {
+                        Image(systemName: "arrow.down.circle")
+                    }
+                }
+                .font(.title2)
+                .foregroundColor(.primary)
+                .frame(width: 50, height: 50)
+                .background(playButtonBackgroundColor)
+                .glassEffect(in: .rect(cornerRadius: 25.0))
+                #endif
             }
             .frame(maxWidth: .infinity, alignment: .center)
+            
         } else if item.Type == "Series" {
             HStack(spacing: 16) {
                 if let next = viewModel.nextUpEpisode {
@@ -227,7 +260,7 @@ struct MediaItemDetailView: View {
                         Label(isResume ? "Resume S\(se)" : "Play S\(se)", systemImage: "play.fill")
                             .font(.headline.bold())
                             .foregroundColor(playButtonForegroundColor)
-                            .frame(width: 180, height: 50)
+                            .frame(maxWidth: .infinity, minHeight: 50)
                             .background(playButtonBackgroundColor)
                             .glassEffect(in: .rect(cornerRadius: 25.0))
                     }
@@ -242,7 +275,7 @@ struct MediaItemDetailView: View {
                         Label("Play S\(se)", systemImage: "play.fill")
                             .font(.headline.bold())
                             .foregroundColor(playButtonForegroundColor)
-                            .frame(width: 180, height: 50)
+                            .frame(maxWidth: .infinity, minHeight: 50)
                             .background(playButtonBackgroundColor)
                             .glassEffect(in: .rect(cornerRadius: 25.0))
                     }
@@ -326,10 +359,31 @@ struct MediaItemDetailView: View {
     
     @ViewBuilder private var episodesSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Episodes")
-                .font(.title2.bold())
-                .padding(.top, 4)
-                .padding(.horizontal)
+            HStack {
+                Text("Episodes")
+                    .font(.title2.bold())
+                
+                Spacer()
+                
+                #if os(iOS)
+                // ADDED: Download Season Button (iOS Only)
+                if !viewModel.episodes.isEmpty {
+                    Button {
+                        downloadManager.downloadSeason(episodes: viewModel.episodes, appState: appState)
+                    } label: {
+                        Label("Download Season", systemImage: "arrow.down.circle")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .foregroundColor(.primary)
+                            .background(Color.clear)
+                            .glassEffect(in: .rect(cornerRadius: 12.0))
+                    }
+                }
+                #endif
+            }
+            .padding(.top, 4)
+            .padding(.horizontal)
             
             if viewModel.isLoadingEpisodes {
                 ProgressView()
@@ -548,6 +602,3 @@ struct CastDetailView: View {
         }
     }
 }
-
-// Note: Color.blended(with:ratio:) and UIImage.bottomAverageColor() extensions
-// now live in MediaComponents.swift

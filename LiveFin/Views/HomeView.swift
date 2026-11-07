@@ -12,6 +12,7 @@ import Combine
 
 struct HomeView: View {
     @EnvironmentObject var appState: AppState
+    @Environment(\.colorScheme) private var colorScheme
     @StateObject private var vm = HomeViewModel()
     
     let nowTimer = Timer.publish(every: 600, on: .main, in: .common).autoconnect()
@@ -46,6 +47,12 @@ struct HomeView: View {
                                 .foregroundColor(.primary)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 32)
+
+                            NavigationLink(destination: DownloadsView().environmentObject(appState)) {
+                                Text("View Offline Downloads")
+                            }
+                            .buttonStyle(.borderedProminent)
+
                         }
                         .padding(.top, 120)
                     }
@@ -76,11 +83,6 @@ struct HomeView: View {
                     // Main Content State
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            Text(customGreeting(for: appState.username))
-                                .font(.largeTitle).bold()
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal)
-                                .padding(.top, 8)
 
                             // No Guide Data Warning
                             if hasChannels && !hasPrograms {
@@ -156,11 +158,14 @@ struct HomeView: View {
                                     .padding(.bottom, 12)
                             }
                         }
+                        .padding(.top, 8)
                         .padding(.bottom, 24)
                     }
                     .refreshable { await performRefresh(force: true) }
                 }
             }
+            .navigationTitle(customGreeting(for: appState.username))
+            .toolbarTitleDisplayMode(.large)
             .task {
                 guard !appState.serverURL.isEmpty else { return }
                 if !hasAppeared {
@@ -178,7 +183,20 @@ struct HomeView: View {
                 }
             }
             .onReceive(nowTimer) { _ in Task { await vm.refresh(appState: appState) } }
-            .toolbar { ToolbarView() }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Image(colorScheme == .dark ? "Logo with Text Vertical" : "Logo with Text Dark Vertical")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 125, height: 80)
+                        .toolbarTitleDisplayMode(.large)
+                }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarView()
+                }
+            }
         }
     }
 

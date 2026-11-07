@@ -26,6 +26,7 @@ struct JFPlaybackInfoService {
             deviceId: appState.deviceId,
             deviceName: appState.clientDevice,
             clientVersion: appState.clientVersion,
+            maxBitrate: appState.streamingQuality.maxBitrate,
             debug: debug,
             isLiveTV: isLiveTV
         )
@@ -40,6 +41,7 @@ struct JFPlaybackInfoService {
             deviceId: appState.deviceId,
             deviceName: appState.clientDevice,
             clientVersion: appState.clientVersion,
+            maxBitrate: appState.streamingQuality.maxBitrate,
             debug: debug,
             isLiveTV: isLiveTV
         )

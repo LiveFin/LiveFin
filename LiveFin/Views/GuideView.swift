@@ -66,6 +66,7 @@ struct GuideView: View {
                 }
             }
             .navigationTitle("Guide")
+            .navigationBarTitleDisplayMode(.large)
             .task(id: appState.accessToken) {
                 guard !appState.accessToken.isEmpty else { return }
                 await vm.start(appState: appState, baseStart: baseStart, visibleWidth: visibleWidth)

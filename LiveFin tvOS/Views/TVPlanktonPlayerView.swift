@@ -68,52 +68,46 @@ struct PlanktonVTTCue: Identifiable, Hashable {
     let text: String
 }
 
-// MARK: - Custom Player ViewController Representable
+// MARK: - Custom Player View Representable
 
-class PlanktonAVPlayerViewController: AVPlayerViewController {
-    var onPlayPause: (() -> Void)?
-    var onBack: (() -> Void)?
+struct PlanktonVideoPlayer: UIViewRepresentable {
+    let player: AVPlayer
+    var canBecomeFocused: Bool = false
 
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        var handled = false
-        for press in presses {
-            if press.type == .playPause {
-                onPlayPause?()
-                handled = true
-            } else if press.type == .menu {
-                onBack?()
-                handled = true
-            }
-        }
+    func makeUIView(context: Context) -> PlanktonPlayerUIView {
+        let view = PlanktonPlayerUIView()
+        view.player = player
+        return view
+    }
 
-        if !handled {
-            super.pressesBegan(presses, with: event)
-        }
+    func updateUIView(_ uiView: PlanktonPlayerUIView, context: Context) {
+        uiView.player = player
     }
 }
 
-struct PlanktonVideoPlayer: UIViewControllerRepresentable {
-    let player: AVPlayer
-    var onPlayPause: (() -> Void)?
-    var onBack: (() -> Void)?
-
-    func makeUIViewController(context: Context) -> PlanktonAVPlayerViewController {
-        let vc = PlanktonAVPlayerViewController()
-        vc.player = player
-        vc.showsPlaybackControls = false
-        vc.allowsPictureInPicturePlayback = false
-        vc.onPlayPause = onPlayPause
-        vc.onBack = onBack
-        return vc
-    }
-
-    func updateUIViewController(_ uiViewController: PlanktonAVPlayerViewController, context: Context) {
-        uiViewController.onPlayPause = onPlayPause
-        uiViewController.onBack = onBack
-        if uiViewController.player != player {
-            uiViewController.player = player
+class PlanktonPlayerUIView: UIView {
+    var player: AVPlayer? {
+        get { playerLayer.player }
+        set {
+            if playerLayer.player !== newValue {
+                playerLayer.player = newValue
+            }
+            playerLayer.videoGravity = .resizeAspect
         }
     }
+
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+
+    override var canBecomeFocused: Bool { false }
+}
+
+enum PlanktonFocusTarget: Hashable {
+    case background
+    case playPause
+    case captions
+    case episodes
+    case scrubber
 }
 
 // MARK: - TVPlanktonPlayerView
@@ -137,6 +131,7 @@ struct TVPlanktonPlayerView: View {
     @State private var showSettingsPanel = false
     @State private var showEpisodes = false
     @State private var hideControlsTask: Task<Void, Never>?
+    @FocusState private var focusedTarget: PlanktonFocusTarget?
 
     @State private var episodes: [JFItemDto] = []
 
@@ -148,7 +143,6 @@ struct TVPlanktonPlayerView: View {
     @State private var endObserverToken: NSObjectProtocol?
     @State private var scrubPreviewSeconds: Double?
     @State private var scrubCommitTask: Task<Void, Never>?
-    @FocusState private var isScrubberFocused: Bool
 
     // Jellyfin-native track metadata
     @State private var mediaSourceId: String?
@@ -188,32 +182,23 @@ struct TVPlanktonPlayerView: View {
             Color.black.ignoresSafeArea()
 
             if let player = player {
-                PlanktonVideoPlayer(
-                    player: player,
-                    onPlayPause: {
-                        togglePlay()
-                        withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-                        resetHideTimer()
-                    },
-                    onBack: {
-                        dismissStream()
-                    }
-                )
-                .ignoresSafeArea()
+                PlanktonVideoPlayer(player: player)
+                    .ignoresSafeArea()
 
-                if !controlsVisible && !showSettingsPanel && !showEpisodes {
-                    Color.black.opacity(0.001)
-                        .contentShape(Rectangle())
-                        .focusable()
-                        .onMoveCommand { _ in
-                            withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-                            resetHideTimer()
-                        }
-                        .onTapGesture {
-                            withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-                            resetHideTimer()
-                        }
+                // Invisible background interaction button active when controls are hidden
+                Button(action: {
+                    showControls()
+                }) {
+                    Color.clear
                 }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .focused($focusedTarget, equals: .background)
+                .onMoveCommand { _ in
+                    showControls()
+                }
+                .opacity(controlsVisible || showSettingsPanel || showEpisodes ? 0 : 1)
+                .allowsHitTesting(!controlsVisible && !showSettingsPanel && !showEpisodes)
 
                 if isBuffering && errorMessage == nil {
                     ProgressView()
@@ -237,10 +222,10 @@ struct TVPlanktonPlayerView: View {
                     .allowsHitTesting(false)
                 }
 
-                if controlsVisible {
-                    overlayControls
-                        .transition(.opacity)
-                }
+                overlayControls
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.25), value: controlsVisible)
 
                 if showSettingsPanel {
                     settingsPanel
@@ -260,12 +245,24 @@ struct TVPlanktonPlayerView: View {
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .onExitCommand {
-            dismissStream()
+            handleBackExit()
         }
         .onPlayPauseCommand {
             togglePlay()
-            withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-            resetHideTimer()
+            showControls()
+        }
+        .onChange(of: focusedTarget) { _, newTarget in
+            if controlsVisible && newTarget != nil && newTarget != .background {
+                resetHideTimer()
+            }
+        }
+        .onAppear {
+            if controlsVisible {
+                focusedTarget = .playPause
+                resetHideTimer()
+            } else {
+                focusedTarget = .background
+            }
         }
         .task { await setupPlayer() }
         .onDisappear {
@@ -286,6 +283,28 @@ struct TVPlanktonPlayerView: View {
         .onReceive(sessionProgressTimer) { _ in
             reportProgress()
         }
+    }
+
+    private func showControls() {
+        withAnimation(.easeOut(duration: 0.25)) {
+            controlsVisible = true
+        }
+        focusedTarget = .playPause
+        resetHideTimer()
+    }
+
+    private func handleBackExit() {
+        if showSettingsPanel {
+            withAnimation(.spring()) { showSettingsPanel = false }
+            showControls()
+            return
+        }
+        if showEpisodes {
+            withAnimation(.spring()) { showEpisodes = false }
+            showControls()
+            return
+        }
+        dismissStream()
     }
 
     private var overlayControls: some View {
@@ -322,11 +341,13 @@ struct TVPlanktonPlayerView: View {
                             .frame(width: 54, height: 54)
                     }
                     .buttonStyle(.card)
+                    .focused($focusedTarget, equals: .playPause)
 
                     Button(action: {
                         withAnimation(.spring()) {
                             showSettingsPanel = true
                             controlsVisible = false
+                            focusedTarget = nil
                         }
                         hideControlsTask?.cancel()
                     }) {
@@ -335,11 +356,13 @@ struct TVPlanktonPlayerView: View {
                             .frame(width: 54, height: 54)
                     }
                     .buttonStyle(.card)
+                    .focused($focusedTarget, equals: .captions)
 
                     if activeItem?.Type == "Episode" && !episodes.isEmpty {
                         Button(action: {
                             showEpisodes = true
                             controlsVisible = false
+                            focusedTarget = nil
                             hideControlsTask?.cancel()
                         }) {
                             Label("Episodes", systemImage: "list.bullet.rectangle")
@@ -348,6 +371,7 @@ struct TVPlanktonPlayerView: View {
                                 .frame(height: 54)
                         }
                         .buttonStyle(.card)
+                        .focused($focusedTarget, equals: .episodes)
                     }
                 }
 
@@ -384,9 +408,9 @@ struct TVPlanktonPlayerView: View {
                 .frame(maxHeight: .infinity, alignment: .center)
             }
             .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 14).fill(isScrubberFocused ? Color.white.opacity(0.15) : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 14).fill(focusedTarget == .scrubber ? Color.white.opacity(0.2) : Color.clear))
             .focusable()
-            .focused($isScrubberFocused)
+            .focused($focusedTarget, equals: .scrubber)
             .onMoveCommand { handleScrub(direction: $0) }
 
             HStack {
@@ -456,7 +480,7 @@ struct TVPlanktonPlayerView: View {
                     Spacer()
                     Button(action: {
                         withAnimation(.spring()) { showSettingsPanel = false }
-                        resetHideTimer()
+                        showControls()
                     }) {
                         Image(systemName: "xmark")
                             .frame(width: 44, height: 44)
@@ -580,7 +604,7 @@ struct TVPlanktonPlayerView: View {
                     Spacer()
                     Button(action: {
                         showEpisodes = false
-                        resetHideTimer()
+                        showControls()
                     }) {
                         Image(systemName: "xmark")
                             .frame(width: 54, height: 54)
@@ -698,128 +722,117 @@ struct TVPlanktonPlayerView: View {
             self.isBuffering = true
         }
 
-        let subtitleStreamIndexToTranscode: Int?
-        if let selectedSub = selectedSubtitleTrack, !isTextSub(selectedSub) {
-            subtitleStreamIndexToTranscode = selectedSub.Index
-        } else {
-            subtitleStreamIndexToTranscode = nil
-        }
+        let playbackInfoUrl = "\(base)/Items/\(item.Id)/PlaybackInfo?userId=\(appState.userID)&api_key=\(appState.accessToken)"
+        guard let pInfoURL = URL(string: playbackInfoUrl) else { return }
+
+        var pInfoReq = URLRequest(url: pInfoURL)
+        pInfoReq.httpMethod = "POST"
+        pInfoReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        pInfoReq.setValue(appState.accessToken, forHTTPHeaderField: "X-Emby-Token")
+
+        let bodyObj: [String: Any] = [
+            "UserId": appState.userID,
+            "MaxStreamingBitrate": 140000000,
+            "StartTimeTicks": (resumeAt != nil) ? ticks(fromSeconds: resumeAt!) : (item.UserData?.PlaybackPositionTicks ?? 0),
+            "AudioStreamIndex": selectedAudioTrack?.Index ?? 1,
+            "SubtitleStreamIndex": selectedSubtitleTrack?.Index ?? -1,
+            "MediaSourceId": mediaSourceId ?? item.Id,
+            "DeviceProfile": [
+                "MaxStreamingBitrate": 140000000,
+                "DirectPlayProfiles": [
+                    ["Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": "h264,hevc,vp9,av1", "AudioCodec": "aac,mp3,ac3,eac3,opus,flac"],
+                    ["Container": "mkv", "Type": "Video", "VideoCodec": "h264,hevc,vp9,av1", "AudioCodec": "aac,mp3,ac3,eac3,opus,flac"]
+                ]
+            ]
+        ]
+        pInfoReq.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
 
         do {
-            // Let the server's DeviceProfile decide what's safe to direct play, the
-            // same way the iOS player does, instead of pre-filtering on a client-side
-            // container guess (which had no fallback if it guessed wrong).
-            let (playbackInfo, turl, mediaSourceIdOut, _) = try await JFPlaybackInfoService.fetchPlaybackInfoWithTranscodingUrl(
-                itemId: item.Id,
-                userId: appState.userID,
-                serverURL: appState.serverURL,
-                accessToken: appState.accessToken,
-                deviceId: appState.deviceId,
-                deviceName: appState.clientDevice,
-                clientVersion: appState.clientVersion,
-                enableDirectPlay: false,
-                enableDirectStream: false,
-                enableTranscoding: true,
-                audioCodec: "aac,ac3,eac3,mp3,alac,flac",
-                videoCodec: "hevc,h265,h264",
-                subtitleStreamIndex: subtitleStreamIndexToTranscode,
-                mediaSourceId: mediaSourceId,
-                debug: true,
-                isLiveTV: false
-            )
+            let (data, _) = try await URLSession.shared.data(for: pInfoReq)
+            let decoded = try JSONDecoder().decode(PlanktonItemMediaData.self, from: data)
 
-            // Resolve the exact URL provided by Jellyfin PlaybackInfo
-            let primarySource = playbackInfo.mediaSources?.first
-            let rawUrlPath: String
+            var playUrlStr: String?
 
-            if primarySource?.isSupportsDirectPlay == true, let path = primarySource?.path, path.hasPrefix("http") {
-                rawUrlPath = path
-            } else if let turl = turl, !turl.isEmpty {
-                rawUrlPath = turl
-            } else {
+            if let source = decoded.MediaSources?.first {
+                if let directStreamUrl = source.MediaStreams?.first(where: { $0.type?.lowercased() == "video" })?.DeliveryUrl, !directStreamUrl.isEmpty {
+                    let prefix = directStreamUrl.hasPrefix("/") ? "" : "/"
+                    playUrlStr = "\(base)\(prefix)\(directStreamUrl)"
+                } else {
+                    let directPath = "\(base)/Videos/\(item.Id)/stream.\(source.Container ?? "mp4")?static=true&api_key=\(appState.accessToken)"
+                    playUrlStr = directPath
+                }
+            }
+
+            guard let finalStr = playUrlStr, let playURL = URL(string: finalStr) else {
                 await MainActor.run {
-                    self.errorMessage = "Server did not return a playable stream URL for this item."
                     self.isBuffering = false
+                    self.errorMessage = "Could not form playback stream URL."
                 }
                 return
             }
-
-            let streamPath = rawUrlPath
-
-            let fullUrlString: String
-            if streamPath.hasPrefix("http://") || streamPath.hasPrefix("https://") {
-                fullUrlString = streamPath
-            } else {
-                let leadingSlash = streamPath.hasPrefix("/") ? "" : "/"
-                fullUrlString = "\(base)\(leadingSlash)\(streamPath)"
-            }
-
-            var components = URLComponents(string: fullUrlString)
-            var queryItems = components?.queryItems ?? []
-
-            if !queryItems.contains(where: { $0.name.lowercased() == "api_key" || $0.name.lowercased() == "apikey" }) {
-                queryItems.append(URLQueryItem(name: "api_key", value: appState.accessToken))
-            }
-
-            components?.queryItems = queryItems
-            guard let url = components?.url else {
-                await MainActor.run { self.errorMessage = "Unable to build stream URL from PlaybackInfo." }
-                return
-            }
-
-            let headers: [String: String] = [
-                "X-Emby-Token": appState.accessToken,
-                "Authorization": "MediaBrowser Token=\"\(appState.accessToken)\""
-            ]
-            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-            let playerItem = AVPlayerItem(asset: asset)
 
             await MainActor.run {
                 detachTimeObserver()
                 detachEndObserver()
 
-                if let existingPlayer = self.player {
-                    existingPlayer.replaceCurrentItem(with: playerItem)
+                let asset = AVURLAsset(url: playURL)
+                let playerItem = AVPlayerItem(asset: asset)
+
+                if let currentP = self.player {
+                    currentP.replaceCurrentItem(with: playerItem)
                 } else {
-                    let newPlayer = AVPlayer(playerItem: playerItem)
-                    self.player = newPlayer
+                    self.player = AVPlayer(playerItem: playerItem)
                 }
 
-                self.mediaSourceId = mediaSourceIdOut ?? self.mediaSourceId
-                observeEndOfItem(playerItem)
+                if let targetSec = resumeAt, targetSec > 0 {
+                    let seekTime = CMTime(seconds: targetSec, preferredTimescale: 600)
+                    self.player?.seek(to: seekTime, toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+
                 self.player?.play()
                 self.isPlaying = true
+                self.isBuffering = false
+
                 self.attachTimeObserver()
+                self.attachEndObserver()
                 self.loadNativeSubtitleGroup(asset: asset)
-                withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
                 self.resetHideTimer()
-
-                if let target = resumeAt, target > 1 {
-                    let cmTarget = CMTime(seconds: target, preferredTimescale: 600)
-                    self.player?.seek(to: cmTarget, toleranceBefore: .zero, toleranceAfter: .zero)
-                    self.currentSeconds = target
-                }
-
-                Task { await appState.reportPlaybackStart(itemId: item.Id) }
-
-                if let sub = self.selectedSubtitleTrack, self.isTextSub(sub) {
-                    self.fetchExternalSubtitlePayload(sub)
-                }
             }
         } catch {
-            print("TVPlanktonPlayerView: PlaybackInfo fetch failed: \(error)")
             await MainActor.run {
                 self.isBuffering = false
-                self.errorMessage = error.localizedDescription
+                self.errorMessage = "Failed to initiate playback: \(error.localizedDescription)"
             }
         }
     }
 
-    private func observeEndOfItem(_ playerItem: AVPlayerItem) {
-        detachEndObserver()
+    private func attachTimeObserver() {
+        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        timeObserverToken = player?.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak player] time in
+            guard !self.isScrubbing else { return }
+            let sec = time.seconds.isFinite ? time.seconds : 0
+            self.currentSeconds = sec
+
+            if let item = player?.currentItem, item.duration.isNumeric {
+                self.durationSeconds = item.duration.seconds
+            }
+
+            self.updateSubtitleOverlay(at: sec)
+        }
+    }
+
+    private func detachTimeObserver() {
+        if let token = timeObserverToken {
+            player?.removeTimeObserver(token)
+            timeObserverToken = nil
+        }
+        scrubCommitTask?.cancel()
+    }
+
+    private func attachEndObserver() {
         endObserverToken = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
-            object: playerItem,
+            object: player?.currentItem,
             queue: .main
         ) { _ in
             self.playNextInPlaylist()
@@ -833,37 +846,12 @@ struct TVPlanktonPlayerView: View {
         }
     }
 
-    private func attachTimeObserver() {
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
-        timeObserverToken = player?.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
-            guard !self.isScrubbing else { return }
-            let t = time.seconds.isFinite ? time.seconds : 0
-            self.currentSeconds = t
-
-            if let item = self.player?.currentItem, item.duration.isNumeric, !item.duration.seconds.isNaN, item.duration.seconds > 0 {
-                self.durationSeconds = item.duration.seconds
-            } else if let ticks = self.activeItem?.RunTimeTicks, ticks > 0 {
-                self.durationSeconds = self.seconds(fromTicks: ticks)
-            }
-
-            self.updateSubtitleOverlay(at: t)
-        }
-    }
-
-    private func detachTimeObserver() {
-        if let token = timeObserverToken {
-            player?.removeTimeObserver(token)
-            timeObserverToken = nil
-        }
-        scrubCommitTask?.cancel()
-    }
-
     private func reportProgress() {
-        guard let item = activeItem else { return }
-        let positionTicks = ticks(fromSeconds: currentSeconds)
+        guard let item = activeItem, currentSeconds > 0 else { return }
         let base = baseServerURL
-        guard let url = URL(string: "\(base)/Sessions/Playing/Progress") else { return }
+        let positionTicks = ticks(fromSeconds: currentSeconds)
 
+        guard let url = URL(string: "\(base)/Sessions/Playing/Progress?api_key=\(appState.accessToken)") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1091,8 +1079,15 @@ struct TVPlanktonPlayerView: View {
         hideControlsTask?.cancel()
         guard !showSettingsPanel && !showEpisodes else { return }
         hideControlsTask = Task {
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            if !Task.isCancelled { await MainActor.run { withAnimation { controlsVisible = false } } }
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if !Task.isCancelled {
+                await MainActor.run {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        controlsVisible = false
+                    }
+                    focusedTarget = .background
+                }
+            }
         }
     }
 

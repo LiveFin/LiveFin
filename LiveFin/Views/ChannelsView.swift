@@ -135,6 +135,7 @@ struct ChannelsView: View {
                 }
             }
             .navigationTitle("Channels")
+            .navigationBarTitleDisplayMode(.large)
             .onAppear {
                 if channels.isEmpty {
                     loadChannelsFromCache()

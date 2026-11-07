@@ -84,7 +84,7 @@ struct TVProgramView: View {
                 }
 
                 Text(program.name)
-                    .font(.system(size: 56, weight: .bold))
+                    .font(.system(size: 40, weight: .bold))
                     .foregroundColor(.primary)
 
                 if let subtitle = vm.primarySubtitleLine() {
@@ -207,7 +207,7 @@ struct TVProgramView: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 34, weight: .bold))
+            .font(.system(size: 30, weight: .bold))
             .padding(.horizontal, 60)
     }
 }

@@ -7,13 +7,14 @@ import SwiftUI
 import AVKit
 
 /// A clean routing wrapper that delegates playback to the correct dedicated player view:
-/// - Live TV channels route to `TVLivePlayerView`
-/// - VOD items route to `TVLibraryPlayerView`
+/// - Live TV channels route to `TVDragonetPlayerView`
+/// - VOD items route to `TVPlanktonPlayerView`
 struct TVPlayerView: View {
     let item: JFItemDto?
     let channel: JFChannel?
     
     @EnvironmentObject var appState: AppState
+    @Environment(\.dismiss) private var dismiss
     
     init(item: JFItemDto? = nil, channel: JFChannel? = nil) {
         self.item = item
@@ -33,6 +34,9 @@ struct TVPlayerView: View {
             } else {
                 Color.black.ignoresSafeArea()
             }
+        }
+        .onExitCommand {
+            dismiss()
         }
     }
 }

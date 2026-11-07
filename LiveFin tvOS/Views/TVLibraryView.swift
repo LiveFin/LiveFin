@@ -117,8 +117,7 @@ struct TVLibrarySection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             Text(title)
-                .font(.title3)
-                .fontWeight(.bold)
+                .font(.system(size: 30, weight: .bold))
                 .foregroundColor(.primary)
                 .padding(.horizontal, 60)
             
@@ -147,9 +146,7 @@ struct TVHorizontalLibrariesRow: View {
             .padding(.horizontal, 60)
             .padding(.vertical, 30) // Important to pad for the scaled focus state
         }
-        // Offset negative margin to allow edge-to-edge scrolling while maintaining safe area alignment
-        .padding(.horizontal, -60)
-        .safeAreaPadding(.horizontal, 60)
+        .padding(.vertical, -30)
     }
 }
 
@@ -211,6 +208,7 @@ struct TVHorizontalItemsRow: View {
     let isLandscape: Bool
     var playDirectly: Bool = false
     @EnvironmentObject var appState: AppState
+    @EnvironmentObject var coordinator: GlobalPlayerCoordinator
     @State private var streamContext: StreamContext?
     
     var body: some View {
@@ -224,6 +222,7 @@ struct TVHorizontalItemsRow: View {
                             Group {
                                 if playDirectly {
                                     Button {
+                                        coordinator.closePlayback(appState: appState)
                                         streamContext = StreamContext(playlist: [item], startIndex: 0)
                                     } label: {
                                         TVMediaItemCardImage(item: item, isLandscape: isLandscape)
@@ -241,8 +240,7 @@ struct TVHorizontalItemsRow: View {
                             
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.displayName)
-                                    .font(.caption)
-                                    .fontWeight(.semibold)
+                                    .font(.system(size: 22, weight: .semibold))
                                     .foregroundColor(.primary)
                                     .lineLimit(1)
                                 
@@ -262,7 +260,7 @@ struct TVHorizontalItemsRow: View {
                                     }()
 
                                     Text(subtitleText)
-                                        .font(.caption2)
+                                        .font(.system(size: 18))
                                         .foregroundColor(.secondary)
                                         .lineLimit(1)
                                 }
@@ -274,8 +272,7 @@ struct TVHorizontalItemsRow: View {
                 .padding(.horizontal, 60)
                 .padding(.vertical, 30) // Room for focus scale bounce
             }
-            .padding(.horizontal, -60)
-            .safeAreaPadding(.horizontal, 60)
+            .padding(.vertical, -30)
         }
         .fullScreenCover(item: $streamContext) { context in
             TVPlayerView(item: context.playlist[context.startIndex])

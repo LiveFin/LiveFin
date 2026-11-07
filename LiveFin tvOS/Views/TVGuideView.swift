@@ -2,6 +2,8 @@
 //  TVGuideView.swift
 //  LiveFin
 //
+//  Created by KPGamingz on 7/18/26.
+//
 
 import SwiftUI
 import Combine
@@ -22,7 +24,7 @@ struct TVGuideView: View {
     
     // Grid layout constants suitable for tvOS
     private let tvChannelWidth: CGFloat = 220
-    private let tvRowHeight: CGFloat = 80
+    private let tvRowHeight: CGFloat = 72
     private let tvHeaderHeight: CGFloat = 40
     
     private func computeBaseStart(for time: Date, day: Date) -> Date {
@@ -59,7 +61,7 @@ struct TVGuideView: View {
             VStack(spacing: 0) {
                 // Top Hero Section for Focused Program
                 heroSection
-                    .frame(height: 240)
+                    .frame(height: 180)
                     .background(Color(white: 0.1))
                 
                 if vm.isLoading && vm.channels.isEmpty {
@@ -103,8 +105,8 @@ struct TVGuideView: View {
             ZStack {
                 Rectangle()
                     .fill(Color.gray.opacity(0.3))
-                    .frame(width: 320, height: 180)
-                    .cornerRadius(12)
+                    .frame(width: 256, height: 144)
+                    .cornerRadius(10)
                 
                 if let program = currentlyFocusedItem {
                     let baseUrl = appState.serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -113,8 +115,8 @@ struct TVGuideView: View {
                     AsyncImage(url: imgUrl) { phase in
                         if let image = phase.image {
                             image.resizable().scaledToFill()
-                                .frame(width: 320, height: 180)
-                                .cornerRadius(12)
+                                .frame(width: 256, height: 144)
+                                .cornerRadius(10)
                         } else {
                             Text(program.name ?? "No Image")
                                 .foregroundColor(.white.opacity(0.5))
@@ -122,12 +124,12 @@ struct TVGuideView: View {
                     }
                 }
             }
-            .frame(width: 320, height: 180)
+            .frame(width: 256, height: 144)
             
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 if let program = currentlyFocusedItem {
                     Text(program.name ?? "Untitled")
-                        .font(.system(size: 36, weight: .bold))
+                        .font(.system(size: 26, weight: .bold))
                         .lineLimit(1)
                     
                     HStack(spacing: 8) {
@@ -141,26 +143,27 @@ struct TVGuideView: View {
                         Text("| \(timeRangeString(for: program))")
                             .foregroundColor(.secondary)
                     }
-                    .font(.title3)
+                    .font(.callout)
                     
                     Text(program.overview ?? "No description available.")
-                        .font(.body)
+                        .font(.subheadline)
                         .foregroundColor(.gray)
-                        .lineLimit(3)
-                        .padding(.top, 4)
+                        .lineLimit(2)
+                        .padding(.top, 2)
                 } else {
                     Text("Select a program to view details.")
-                        .font(.title2)
+                        .font(.title3)
                         .foregroundColor(.gray)
                 }
             }
-            .padding(.top, 12)
+            .padding(.top, 4)
             
             Spacer()
 
             tvRefreshButton
         }
-        .padding(30)
+        .padding(.horizontal, 36)
+        .padding(.vertical, 16)
     }
 
     @ViewBuilder
@@ -384,24 +387,41 @@ struct TVGuideView: View {
     @ViewBuilder
     private func tvProgramBlock(_ b: RenderBlock, channel: LiveTvChannelDto) -> some View {
         let isFocused = focusedProgramId == b.item.id
-        let baseColor = colorForProgram(b.item)
+        let baseColor = b.color
         
         NavigationLink(destination: TVProgramView(program: buildJFProgram(from: b.item, channel: channel), appState: appState)
             .environmentObject(coordinator)) {
             ZStack(alignment: .leading) {
                 Rectangle()
-                    .fill(isFocused ? baseColor : baseColor.opacity(0.3))
+                    .fill(isFocused ? baseColor : baseColor.opacity(0.35))
                 
                 Rectangle()
-                    .strokeBorder(Color.black.opacity(0.5), lineWidth: 1)
+                    .strokeBorder(Color.black.opacity(0.4), lineWidth: 1)
                 
-                Text(b.item.name ?? "Untitled")
-                    .font(.callout)
-                    .fontWeight(isFocused ? .bold : .regular)
-                    .foregroundColor(isFocused ? .white : .gray)
-                    .shadow(color: isFocused ? .black.opacity(0.6) : .clear, radius: 1, x: 0, y: 1)
-                    .lineLimit(1)
-                    .padding(.horizontal, 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        if b.isRecording {
+                            Image(systemName: "record.circle")
+                                .foregroundColor(.red)
+                                .font(.caption.bold())
+                        }
+                        
+                        Text(b.item.name ?? "Untitled")
+                            .font(.callout)
+                            .fontWeight(isFocused ? .bold : .medium)
+                            .foregroundColor(isFocused ? .white : .white.opacity(0.9))
+                            .shadow(color: isFocused ? .black.opacity(0.6) : .clear, radius: 1, x: 0, y: 1)
+                            .lineLimit(1)
+                    }
+                    
+                    if b.w >= 140 && !b.formattedTimeString.isEmpty {
+                        Text(b.formattedTimeString)
+                            .font(.caption2)
+                            .foregroundColor(isFocused ? .white.opacity(0.85) : .white.opacity(0.6))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 10)
             }
         }
         .buttonStyle(.plain)

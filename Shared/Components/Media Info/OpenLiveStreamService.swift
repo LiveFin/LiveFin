@@ -25,6 +25,7 @@ struct JFOpenLiveStreamService {
         deviceId: String,
         deviceName: String? = nil,
         clientVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0",
+        maxBitrate: Int = 60_000_000,
         debug: Bool = false
     ) async -> String? {
         let resolved = await resolveStreamURLWithSession(
@@ -35,6 +36,7 @@ struct JFOpenLiveStreamService {
             deviceId: deviceId,
             deviceName: deviceName,
             clientVersion: clientVersion,
+            maxBitrate: maxBitrate,
             debug: debug
         )
         return resolved.url
@@ -49,6 +51,7 @@ struct JFOpenLiveStreamService {
             deviceId: appState.deviceId,
             deviceName: appState.clientDevice,
             clientVersion: appState.clientVersion,
+            maxBitrate: appState.streamingQuality.maxBitrate,
             debug: debug
         )
     }
@@ -179,6 +182,7 @@ struct JFOpenLiveStreamService {
         deviceId: String,
         deviceName: String,
         clientVersion: String,
+        maxBitrate: Int,
         debug: Bool
     ) async -> String? {
         guard let url = URL(string: "\(base)/LiveStreams/Open") else { return nil }
@@ -195,8 +199,8 @@ struct JFOpenLiveStreamService {
             "ItemId": channelId,
             "UserId": userId,
             "PlaySessionId": UUID().uuidString,
-            "MaxStreamingBitrate": 60_000_000,
-            "DeviceProfile": JFPlaybackInfoService.buildDeviceProfile(maxBitrate: 60_000_000, isLiveTV: true)
+            "MaxStreamingBitrate": maxBitrate,
+            "DeviceProfile": JFPlaybackInfoService.buildDeviceProfile(maxBitrate: maxBitrate, isLiveTV: true)
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
@@ -302,6 +306,7 @@ struct JFOpenLiveStreamService {
         deviceId: String,
         deviceName: String? = nil,
         clientVersion: String = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0",
+        maxBitrate: Int = 60_000_000,
         debug: Bool = false
     ) async -> ResolvedStream {
         let base = trimTrailingSlash(serverURL)
@@ -317,13 +322,14 @@ struct JFOpenLiveStreamService {
             // Concurrently open tuner and fetch PlaybackInfo
             async let liveStreamIdTask = openLiveStream(
                 base: base, channelId: channelId, userId: userId, accessToken: accessToken,
-                deviceId: deviceId, deviceName: resolvedDeviceName, clientVersion: clientVersion, debug: debug
+                deviceId: deviceId, deviceName: resolvedDeviceName, clientVersion: clientVersion,
+                maxBitrate: maxBitrate, debug: debug
             )
 
             async let playbackInfoTask = JFPlaybackInfoService.fetchPlaybackInfoWithTranscodingUrl(
                 itemId: channelId, userId: userId, serverURL: base, accessToken: accessToken,
-                deviceId: deviceId, deviceName: resolvedDeviceName, clientVersion: clientVersion, debug: debug,
-                isLiveTV: true // EXPLICITLY TELL PLAYBACK INFO THIS IS LIVE TV
+                deviceId: deviceId, deviceName: resolvedDeviceName, clientVersion: clientVersion,
+                maxBitrate: maxBitrate, debug: debug, isLiveTV: true // EXPLICITLY TELL PLAYBACK INFO THIS IS LIVE TV
             )
 
             let (liveStreamId, playbackResult) = await (liveStreamIdTask, try playbackInfoTask)
@@ -371,6 +377,7 @@ struct JFOpenLiveStreamService {
                 deviceName: resolvedDeviceName, clientVersion: clientVersion,
                 mediaSourceId: mediaSourceIdInitial,
                 primaryMediaSource: primary,
+                maxBitrate: maxBitrate,
                 debug: debug
             ), let final = buildAbsoluteURL(base: base, pathOrUrl: turl) {
                 let authed = ensureApiKeyParam(in: final, token: accessToken)
@@ -388,7 +395,8 @@ struct JFOpenLiveStreamService {
         await resolveStreamURLWithSession(
             channelId: channelId, userId: appState.userID, serverURL: appState.serverURL,
             accessToken: appState.accessToken, deviceId: appState.deviceId,
-            deviceName: appState.clientDevice, clientVersion: appState.clientVersion, debug: debug
+            deviceName: appState.clientDevice, clientVersion: appState.clientVersion,
+            maxBitrate: appState.streamingQuality.maxBitrate, debug: debug
         )
     }
 
@@ -399,6 +407,7 @@ struct JFOpenLiveStreamService {
         deviceId: String, deviceName: String?, clientVersion: String,
         mediaSourceId: String?,
         primaryMediaSource: MediaSourceInfo? = nil,
+        maxBitrate: Int,
         debug: Bool
     ) async -> String? {
         do {
@@ -421,7 +430,7 @@ struct JFOpenLiveStreamService {
             let (_, turl, _, _) = try await JFPlaybackInfoService.fetchPlaybackInfoWithTranscodingUrl(
                 itemId: itemId, userId: userId, serverURL: serverURL, accessToken: accessToken,
                 deviceId: deviceId, deviceName: deviceName, clientVersion: clientVersion,
-                maxBitrate: 60_000_000,
+                maxBitrate: maxBitrate,
                 enableDirectPlay: false,
                 enableDirectStream: false, // Force it to generate a new playlist
                 enableTranscoding: true,

@@ -12,24 +12,16 @@ import AVFoundation
 
 struct DragonetPlayerPlayer: UIViewRepresentable {
     let player: AVPlayer
-    var onMenuPress: (() -> Void)? = nil
-    var onPlayPausePress: (() -> Void)? = nil
-    var onSelectPress: (() -> Void)? = nil
+    var canBecomeFocused: Bool = false
 
     func makeUIView(context: Context) -> DragonetPlayerUIView {
         let view = DragonetPlayerUIView()
         view.player = player
-        view.onMenuPress = onMenuPress
-        view.onPlayPausePress = onPlayPausePress
-        view.onSelectPress = onSelectPress
         return view
     }
 
     func updateUIView(_ uiView: DragonetPlayerUIView, context: Context) {
         uiView.player = player
-        uiView.onMenuPress = onMenuPress
-        uiView.onPlayPausePress = onPlayPausePress
-        uiView.onSelectPress = onSelectPress
     }
 }
 
@@ -43,41 +35,20 @@ class DragonetPlayerUIView: UIView {
             playerLayer.videoGravity = .resizeAspect
         }
     }
-    
-    var onMenuPress: (() -> Void)?
-    var onPlayPausePress: (() -> Void)?
-    var onSelectPress: (() -> Void)?
 
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-    
-    override var canBecomeFocused: Bool { true }
 
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        var handled = false
-        for press in presses {
-            if press.type == .menu {
-                if let onMenuPress = onMenuPress {
-                    onMenuPress()
-                    handled = true
-                }
-            } else if press.type == .playPause {
-                if let onPlayPausePress = onPlayPausePress {
-                    onPlayPausePress()
-                    handled = true
-                }
-            } else if press.type == .select {
-                if let onSelectPress = onSelectPress {
-                    onSelectPress()
-                    handled = true
-                }
-            }
-        }
+    override var canBecomeFocused: Bool { false }
+}
 
-        if !handled {
-            super.pressesBegan(presses, with: event)
-        }
-    }
+enum DragonetFocusTarget: Hashable {
+    case background
+    case playPause
+    case captions
+    case channels
+    case multiView
+    case scrubber
 }
 
 struct TVDragonetPlayerView: View {
@@ -99,6 +70,7 @@ struct TVDragonetPlayerView: View {
     @State private var showChannelPicker = false
     @State private var showSettingsPanel = false
     @State private var hideControlsTask: Task<Void, Never>?
+    @FocusState private var focusedTarget: DragonetFocusTarget?
     
     // Scrubber state & program timing
     @State private var streamStartAbsoluteDate: Date = Date()
@@ -108,7 +80,6 @@ struct TVDragonetPlayerView: View {
     @State private var timeObserverToken: Any?
     @State private var scrubPreviewSeconds: Double?
     @State private var scrubCommitTask: Task<Void, Never>?
-    @FocusState private var isScrubberFocused: Bool
     
     // Track selection state
     @State private var legibleGroup: AVMediaSelectionGroup?
@@ -164,40 +135,23 @@ struct TVDragonetPlayerView: View {
             Color.black.ignoresSafeArea()
             
             if let player = player {
-                DragonetPlayerPlayer(
-                    player: player,
-                    onMenuPress: {
-                        handleBackExit()
-                    },
-                    onPlayPausePress: {
-                        isPlaying.toggle()
-                        isPlaying ? player.play() : player.pause()
-                        withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-                        resetHideTimer()
-                    },
-                    onSelectPress: {
-                        if !controlsVisible {
-                            withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-                            resetHideTimer()
-                        }
-                    }
-                )
-                .ignoresSafeArea()
+                DragonetPlayerPlayer(player: player)
+                    .ignoresSafeArea()
                 
-                if !controlsVisible && !showSettingsPanel && !showChannelPicker {
-                    // Transparent interaction layer preventing white focus highlight
-                    Color.black.opacity(0.001)
-                        .contentShape(Rectangle())
-                        .focusable()
-                        .onMoveCommand { _ in
-                            withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-                            resetHideTimer()
-                        }
-                        .onTapGesture {
-                            withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-                            resetHideTimer()
-                        }
+                // Invisible background interaction button active when controls are hidden
+                Button(action: {
+                    showControls()
+                }) {
+                    Color.clear
                 }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .focused($focusedTarget, equals: .background)
+                .onMoveCommand { _ in
+                    showControls()
+                }
+                .opacity(controlsVisible || showSettingsPanel || showChannelPicker ? 0 : 1)
+                .allowsHitTesting(!controlsVisible && !showSettingsPanel && !showChannelPicker)
                 
                 if isBuffering && errorMessage == nil {
                     ProgressView()
@@ -205,10 +159,10 @@ struct TVDragonetPlayerView: View {
                         .tint(.white)
                 }
                 
-                if controlsVisible {
-                    overlayControls
-                        .transition(.opacity)
-                }
+                overlayControls
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .animation(.easeInOut(duration: 0.25), value: controlsVisible)
                 
                 if showSettingsPanel {
                     settingsPanel
@@ -228,8 +182,20 @@ struct TVDragonetPlayerView: View {
         .onPlayPauseCommand {
             isPlaying.toggle()
             isPlaying ? player?.play() : player?.pause()
-            withAnimation(.easeOut(duration: 0.3)) { controlsVisible = true }
-            resetHideTimer()
+            showControls()
+        }
+        .onChange(of: focusedTarget) { _, newTarget in
+            if controlsVisible && newTarget != nil && newTarget != .background {
+                resetHideTimer()
+            }
+        }
+        .onAppear {
+            if controlsVisible {
+                focusedTarget = .playPause
+                resetHideTimer()
+            } else {
+                focusedTarget = .background
+            }
         }
         .task { await setupPlayer() }
         .onChange(of: currentChannel.id) { oldId, newId in
@@ -280,17 +246,38 @@ struct TVDragonetPlayerView: View {
         .sheet(isPresented: $showChannelPicker) {
             TVLiveChannelPickerView(appState: appState) { selectedChannel in
                 self.currentChannel = selectedChannel
-                self.controlsVisible = true
-                self.resetHideTimer()
+                self.showControls()
             }
         }
+    }
+    
+    private func showControls() {
+        withAnimation(.easeOut(duration: 0.25)) {
+            controlsVisible = true
+        }
+        focusedTarget = .playPause
+        resetHideTimer()
     }
     
     private func handleBackExit() {
         if showSettingsPanel {
             withAnimation(.spring()) { showSettingsPanel = false }
-            resetHideTimer()
+            showControls()
             return
+        }
+        if showChannelPicker {
+            showChannelPicker = false
+            showControls()
+            return
+        }
+        if showMultiView {
+            showMultiView = false
+            showControls()
+            return
+        }
+        detachTimeObserver()
+        if onMinimize == nil {
+            player?.pause()
         }
         if let onMinimize = onMinimize {
             onMinimize()
@@ -300,20 +287,13 @@ struct TVDragonetPlayerView: View {
     }
     
     private func setupPlayer() async {
-        if let existingPlayer = self.player, customPlayer != nil {
-            await MainActor.run {
-                self.streamStartAbsoluteDate = Date()
-                let current = existingPlayer.currentTime().seconds
-                self.currentSeconds = current.isFinite ? current : 0
-                self.scrubPreviewSeconds = nil
-                self.attachTimeObserver()
-                self.loadMediaSelectionOptions(asset: existingPlayer.currentItem?.asset)
-                self.resetHideTimer()
-            }
+        guard player == nil else {
+            attachTimeObserver()
+            loadMediaSelectionOptions()
             return
         }
-
-        Task { await appState.reportPlaybackStart(itemId: currentChannel.id) }
+        
+        await appState.reportPlaybackStart(itemId: currentChannel.id)
         appState.startEPGPolling(for: currentChannel.id)
         
         let resolved = await JFOpenLiveStreamService.resolveStreamURLWithSession(
@@ -323,20 +303,22 @@ struct TVDragonetPlayerView: View {
         )
         
         guard let urlString = resolved.url, let url = URL(string: urlString) else {
-            await MainActor.run { self.errorMessage = "Unable to resolve stream." }
+            await MainActor.run {
+                self.errorMessage = "Failed to load channel stream."
+                self.isBuffering = false
+            }
             return
         }
         
         await MainActor.run {
-            self.streamStartAbsoluteDate = Date()
-            self.currentSeconds = 0
-            self.scrubPreviewSeconds = nil
-            
             let newPlayer = AVPlayer(url: url)
             self.player = newPlayer
+            self.streamStartAbsoluteDate = Date()
             newPlayer.play()
+            self.isPlaying = true
+            self.isBuffering = false
             self.attachTimeObserver()
-            self.loadMediaSelectionOptions(asset: newPlayer.currentItem?.asset)
+            self.loadMediaSelectionOptions()
             self.resetHideTimer()
         }
     }
@@ -345,20 +327,15 @@ struct TVDragonetPlayerView: View {
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         timeObserverToken = player?.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak player] time in
             guard !self.isScrubbing else { return }
-            self.currentSeconds = time.seconds.isFinite ? time.seconds : 0
+            let sec = time.seconds.isFinite ? time.seconds : 0
+            self.currentSeconds = sec
             
-            if let item = player?.currentItem {
-                if item.duration.isNumeric {
-                    self.durationSeconds = item.duration.seconds
-                } else if let range = item.seekableTimeRanges.last?.timeRangeValue {
-                    self.durationSeconds = range.end.seconds
-                } else {
-                    self.durationSeconds = 0
-                }
+            if let item = player?.currentItem, item.duration.isNumeric {
+                self.durationSeconds = item.duration.seconds
             }
         }
     }
-
+    
     private func detachTimeObserver() {
         if let token = timeObserverToken {
             player?.removeTimeObserver(token)
@@ -367,27 +344,29 @@ struct TVDragonetPlayerView: View {
         scrubCommitTask?.cancel()
     }
     
-    private func loadMediaSelectionOptions(asset: AVAsset?) {
-        guard let asset = asset else { return }
+    private func loadMediaSelectionOptions() {
+        guard let asset = player?.currentItem?.asset else { return }
+        
         Task {
-            if let group = try? await asset.loadMediaSelectionGroup(for: .legible) {
+            if let legible = try? await asset.loadMediaSelectionGroup(for: .legible) {
                 await MainActor.run {
-                    self.legibleGroup = group
-                    self.legibleOptions = group.options
-                    self.updateSelectedOptions()
+                    self.legibleGroup = legible
+                    self.legibleOptions = legible.options
                 }
             }
-            if let group = try? await asset.loadMediaSelectionGroup(for: .audible) {
+            if let audible = try? await asset.loadMediaSelectionGroup(for: .audible) {
                 await MainActor.run {
-                    self.audibleGroup = group
-                    self.audibleOptions = group.options
-                    self.updateSelectedOptions()
+                    self.audibleGroup = audible
+                    self.audibleOptions = audible.options
                 }
+            }
+            await MainActor.run {
+                self.updateCurrentSelections()
             }
         }
     }
     
-    private func updateSelectedOptions() {
+    private func updateCurrentSelections() {
         guard let currentItem = player?.currentItem else { return }
         let selection = currentItem.currentMediaSelection
         if let g = legibleGroup {
@@ -403,7 +382,14 @@ struct TVDragonetPlayerView: View {
         guard !showSettingsPanel && !showChannelPicker else { return }
         hideControlsTask = Task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
-            if !Task.isCancelled { await MainActor.run { withAnimation { controlsVisible = false } } }
+            if !Task.isCancelled {
+                await MainActor.run {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        controlsVisible = false
+                    }
+                    focusedTarget = .background
+                }
+            }
         }
     }
     
@@ -418,7 +404,7 @@ struct TVDragonetPlayerView: View {
                     Spacer()
                     Button(action: {
                         withAnimation(.spring()) { showSettingsPanel = false }
-                        resetHideTimer()
+                        showControls()
                     }) {
                         Image(systemName: "xmark")
                             .frame(width: 44, height: 44)
@@ -433,13 +419,13 @@ struct TVDragonetPlayerView: View {
                             Text("Audio Tracks")
                                 .font(.headline)
                                 .foregroundColor(.white.opacity(0.6))
-                                .padding(.horizontal, 10)
+                                .padding(.leading, 20)
                             
-                            if audibleOptions.count < 2 {
+                            if audibleOptions.isEmpty {
                                 Text("Default System Audio")
                                     .font(.body)
                                     .foregroundColor(.gray)
-                                    .padding(.horizontal, 10)
+                                    .padding(.leading, 20)
                             } else {
                                 VStack(spacing: 8) {
                                     ForEach(audibleOptions, id: \.self) { option in
@@ -448,8 +434,8 @@ struct TVDragonetPlayerView: View {
                                             if let g = audibleGroup {
                                                 player?.currentItem?.select(option, in: g)
                                                 selectedAudibleOption = option
+                                                resetHideTimer()
                                             }
-                                            resetHideTimer()
                                         }) {
                                             HStack {
                                                 Text(option.displayName)
@@ -461,7 +447,7 @@ struct TVDragonetPlayerView: View {
                                                         .bold()
                                                 }
                                             }
-                                            .padding(.horizontal, 16)
+                                            .padding(.horizontal, 20)
                                             .frame(height: 50)
                                         }
                                         .buttonStyle(.card)
@@ -475,7 +461,7 @@ struct TVDragonetPlayerView: View {
                             Text("Captions / Subtitles")
                                 .font(.headline)
                                 .foregroundColor(.white.opacity(0.6))
-                                .padding(.horizontal, 10)
+                                .padding(.leading, 20)
                             
                             VStack(spacing: 8) {
                                 let isOffSelected = selectedLegibleOption == nil
@@ -483,8 +469,8 @@ struct TVDragonetPlayerView: View {
                                     if let g = legibleGroup {
                                         player?.currentItem?.select(nil, in: g)
                                         selectedLegibleOption = nil
+                                        resetHideTimer()
                                     }
-                                    resetHideTimer()
                                 }) {
                                     HStack {
                                         Text("Off")
@@ -496,7 +482,7 @@ struct TVDragonetPlayerView: View {
                                                 .bold()
                                         }
                                     }
-                                    .padding(.horizontal, 16)
+                                    .padding(.horizontal, 20)
                                     .frame(height: 50)
                                 }
                                 .buttonStyle(.card)
@@ -507,8 +493,8 @@ struct TVDragonetPlayerView: View {
                                         if let g = legibleGroup {
                                             player?.currentItem?.select(option, in: g)
                                             selectedLegibleOption = option
+                                            resetHideTimer()
                                         }
-                                        resetHideTimer()
                                     }) {
                                         HStack {
                                             Text(option.displayName)
@@ -520,7 +506,7 @@ struct TVDragonetPlayerView: View {
                                                     .bold()
                                             }
                                         }
-                                        .padding(.horizontal, 16)
+                                        .padding(.horizontal, 20)
                                         .frame(height: 50)
                                     }
                                     .buttonStyle(.card)
@@ -584,11 +570,13 @@ struct TVDragonetPlayerView: View {
                             .frame(width: 54, height: 54)
                     }
                     .buttonStyle(.card)
+                    .focused($focusedTarget, equals: .playPause)
                     
                     Button(action: {
                         withAnimation(.spring()) {
                             showSettingsPanel = true
                             controlsVisible = false
+                            focusedTarget = nil
                         }
                         hideControlsTask?.cancel()
                     }) {
@@ -597,10 +585,12 @@ struct TVDragonetPlayerView: View {
                             .frame(width: 54, height: 54)
                     }
                     .buttonStyle(.card)
+                    .focused($focusedTarget, equals: .captions)
                     
                     Button(action: {
                         showChannelPicker = true
                         controlsVisible = false
+                        focusedTarget = nil
                     }) {
                         Label("Channels", systemImage: "list.bullet")
                             .font(.callout.bold())
@@ -608,10 +598,12 @@ struct TVDragonetPlayerView: View {
                             .frame(height: 54)
                     }
                     .buttonStyle(.card)
+                    .focused($focusedTarget, equals: .channels)
                     
                     Button(action: {
                         showMultiView = true
                         controlsVisible = false
+                        focusedTarget = nil
                     }) {
                         Label("MultiView", systemImage: "square.grid.2x2")
                             .font(.callout.bold())
@@ -619,6 +611,7 @@ struct TVDragonetPlayerView: View {
                             .frame(height: 54)
                     }
                     .buttonStyle(.card)
+                    .focused($focusedTarget, equals: .multiView)
                 }
                 
                 scrubberSection
@@ -666,9 +659,9 @@ struct TVDragonetPlayerView: View {
                 .frame(maxHeight: .infinity, alignment: .center)
             }
             .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 14).fill(isScrubberFocused ? Color.white.opacity(0.15) : Color.clear))
+            .background(RoundedRectangle(cornerRadius: 14).fill(focusedTarget == .scrubber ? Color.white.opacity(0.2) : Color.clear))
             .focusable()
-            .focused($isScrubberFocused)
+            .focused($focusedTarget, equals: .scrubber)
             .onMoveCommand { handleScrub(direction: $0) }
             
             HStack {
@@ -987,7 +980,7 @@ struct TVMultiViewPlayerView: View {
             if isActiveAudio { streamActionId = stream.id } else { vm.activeAudioId = stream.id; vm.updateAudio() }
         } label: {
             ZStack(alignment: .bottomLeading) {
-                DragonetPlayerPlayer(player: stream.player)
+                DragonetPlayerPlayer(player: stream.player, canBecomeFocused: false)
                     .aspectRatio(16/9, contentMode: .fit)
                     .background(Color.black)
                     
@@ -1007,6 +1000,7 @@ struct TVMultiViewPlayerView: View {
 struct JFItemsResponse: Decodable {
     let Items: [JFItemDto]
 }
+
 
 struct TVStreamPickerView: View {
     @ObservedObject var vm: TVMultiViewModel

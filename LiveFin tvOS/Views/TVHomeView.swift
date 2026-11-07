@@ -147,13 +147,13 @@ struct TVHomeView: View {
     private var topBar: some View {
         HStack {
             Text(customGreeting(for: appState.username))
-                .font(.system(size: 56, weight: .bold))
+                .font(.system(size: 38, weight: .bold))
             Spacer()
             Button {
                 Task { await performRefresh(force: true) }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 28))
+                    .font(.system(size: 22))
             }
         }
         .padding(.horizontal, 60)

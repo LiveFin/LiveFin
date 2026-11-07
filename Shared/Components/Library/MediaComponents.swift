@@ -1192,6 +1192,11 @@ struct EpisodeRowView: View {
     
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     
+    #if os(iOS)
+    @EnvironmentObject private var appState: AppState // Add appState for downloading
+    @StateObject private var downloadManager = DownloadManager.shared // Listen to global download progress
+    #endif
+    
     var body: some View {
         let thumbWidth: CGFloat = horizontalSizeClass == .compact ? 120 : 160
         let thumbHeight: CGFloat = thumbWidth * (9/16)
@@ -1276,6 +1281,32 @@ struct EpisodeRowView: View {
                 }
             }
             Spacer()
+            
+            #if os(iOS)
+            // ADDED: Individual Episode Download Button (iOS Only)
+            let isDownloaded = downloadManager.downloadedItems.contains(where: { $0.id == episode.Id })
+            let progress = downloadManager.activeDownloads[episode.Id]
+            
+            Button {
+                if !isDownloaded && progress == nil {
+                    downloadManager.download(item: episode, appState: appState)
+                }
+            } label: {
+                if isDownloaded {
+                    Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                } else if let p = progress {
+                    ProgressView(value: p)
+                        .progressViewStyle(CircularProgressViewStyle())
+                        .frame(width: 24, height: 24)
+                } else {
+                    Image(systemName: "arrow.down.circle")
+                        .foregroundColor(.blue)
+                }
+            }
+            .font(.title2)
+            .padding(.top, 4)
+            .buttonStyle(.plain)
+            #endif
         }
         .contentShape(Rectangle())
     }

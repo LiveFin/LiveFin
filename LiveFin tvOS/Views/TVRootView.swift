@@ -219,7 +219,7 @@ struct TVPiPOverlayView: View {
             coordinator.returnToFullScreen()
         } label: {
             ZStack(alignment: .topTrailing) {
-                DragonetPlayerPlayer(player: player)
+                DragonetPlayerPlayer(player: player, canBecomeFocused: false)
                     .frame(width: 440, height: 247.5)
                     .background(Color.black)
                     .cornerRadius(16)

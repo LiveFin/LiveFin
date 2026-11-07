@@ -7,6 +7,24 @@ import WatchConnectivity
 #endif
 @preconcurrency import JellyfinAPI
 
+enum StreamingQuality: String, CaseIterable, Identifiable {
+    case highest = "Highest"
+    case p1080 = "1080p"
+    case p720 = "720p"
+    case p480 = "480p"
+
+    var id: String { rawValue }
+
+    var maxBitrate: Int {
+        switch self {
+        case .highest: 140_000_000
+        case .p1080: 8_000_000
+        case .p720: 4_000_000
+        case .p480: 1_500_000
+        }
+    }
+}
+
 // MARK: - Jellyfin v12 SDK Interceptor
 /// Silently catches third-party SDK requests and upgrades them to modern v12 Auth headers
 class JellyfinV12Interceptor: URLProtocol {
@@ -105,7 +123,8 @@ final class AppState: ObservableObject {
 @Published var channelNames: [String: String] = [:]
 @Published var seriesTimerRecordNewOnly: [String: Bool] = [:]
 
-private var epgTimer: Timer?
+    private var epgTimer: Timer?
+    private var serverReachabilityTimer: Timer?
 
 @Published var clientVersion: String = {
     if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
@@ -118,9 +137,22 @@ private var epgTimer: Timer?
 @Published var serverName: String = ""
 @Published var serverVersion: String = ""
 @Published var isDemoMode: Bool = false
-@Published var loginError: String? = nil
+    @Published var loginError: String? = nil
+    @Published var streamingQuality: StreamingQuality = .p1080 {
+        didSet { UserDefaults.standard.set(streamingQuality.rawValue, forKey: "streamingQuality") }
+    }
+    @Published var alternativeServerURL: String = "" {
+        didSet { UserDefaults.standard.set(alternativeServerURL, forKey: "alternativeServerURL") }
+    }
+    @Published var isOnTheGoMode = false
 
-init() {
+    init() {
+        if let savedQuality = UserDefaults.standard.string(forKey: "streamingQuality"),
+           let quality = StreamingQuality(rawValue: savedQuality) {
+            streamingQuality = quality
+        }
+        alternativeServerURL = UserDefaults.standard.string(forKey: "alternativeServerURL") ?? ""
+
     // Register the interceptor instantly on boot to protect the SDK
     URLProtocol.registerClass(JellyfinV12Interceptor.self)
     
@@ -130,7 +162,72 @@ init() {
 #endif
     Task { @MainActor in
         self.restoreLogin()
+        self.startServerReachabilityMonitoring()
     }
+}
+
+@MainActor
+func setOnTheGoMode(_ enabled: Bool) {
+    let serverString: String
+
+    if enabled {
+        let candidate = alternativeServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: candidate),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              url.host != nil else {
+            isOnTheGoMode = false
+            return
+        }
+        serverString = url.absoluteString
+    } else {
+        let primaryServer = KeychainHelper.load(key: "\(deviceId)_server") ?? ""
+        guard let url = URL(string: primaryServer) else {
+            isOnTheGoMode = false
+            return
+        }
+        serverString = url.absoluteString
+    }
+
+    guard let serverURL = URL(string: serverString) else { return }
+    self.serverURL = serverString
+    client = JellyfinClient(
+        configuration: JellyfinClient.Configuration(
+            url: serverURL,
+            client: "LiveFin",
+            deviceName: clientDevice,
+            deviceID: deviceId,
+            version: clientVersion
+        ),
+        accessToken: accessToken
+    )
+    isOnTheGoMode = enabled
+
+    Task {
+        await fetchServerName()
+        await fetchUserPermissions()
+        await fetchSeriesTimers()
+        await fetchAllChannelNames()
+    }
+}
+
+@MainActor
+private func startServerReachabilityMonitoring() {
+    serverReachabilityTimer?.invalidate()
+    serverReachabilityTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        Task { @MainActor [weak self] in
+            await self?.enableOnTheGoModeWhenNeeded()
+        }
+    }
+}
+
+@MainActor
+func enableOnTheGoModeWhenNeeded() async {
+    guard isLoggedIn, !isDemoMode, !isOnTheGoMode,
+          !alternativeServerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+    guard !(await isServerOnline()) else { return }
+    setOnTheGoMode(true)
 }
 
 // MARK: - Modern Jellyfin Authorization Header
@@ -219,6 +316,7 @@ await self.refreshUserProfileInfoAndImage()
 await self.fetchUserPermissions()
 await self.fetchSeriesTimers()
 await self.fetchAllChannelNames()
+await self.enableOnTheGoModeWhenNeeded()
 }
 self.reportFullClientCapabilities()
 }
@@ -579,6 +677,33 @@ func reportPlaybackStopped(itemId: String, positionTicks: Int64, playSessionId: 
             }
         }
     }.resume()
+}
+
+@MainActor
+func markItemPlayed(itemId: String) {
+    guard let url = buildURL("/Users/\(userID)/PlayedItems/\(itemId)"), !accessToken.isEmpty else { return }
+    var request = URLRequest(url: url)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 4.0
+    request.setValue(getAuthorizationHeader(), forHTTPHeaderField: "Authorization")
+    URLSession.shared.dataTask(with: request) { _, _, _ in }.resume()
+}
+
+@MainActor
+func isServerOnline() async -> Bool {
+    guard !serverURL.isEmpty, !accessToken.isEmpty, let url = buildURL("/System/Ping") ?? buildURL("/System/Info/Public") else { return false }
+    var req = URLRequest(url: url)
+    req.timeoutInterval = 3.0
+    req.setValue(getAuthorizationHeader(), forHTTPHeaderField: "Authorization")
+    do {
+        let (_, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+            return true
+        }
+    } catch {
+        return false
+    }
+    return false
 }
 
 @MainActor

@@ -82,6 +82,7 @@ var body: some View {
             }
         }
         .navigationTitle("DVR")
+        .toolbarTitleDisplayMode(.large)
         .task {
             await viewModel.fetchAll()
         }

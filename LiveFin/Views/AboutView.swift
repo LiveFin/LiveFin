@@ -64,6 +64,20 @@ struct AboutView: View {
                     }
                     .padding(.horizontal)
                     .padding(.top, 8)
+
+                    StreamingQualityMenu(selection: $appState.streamingQuality)
+                        .padding(.horizontal)
+
+                    NavigationLink {
+                        OnTheGoSetupView()
+                            .environmentObject(appState)
+                    } label: {
+                        Label("On the Go Setup", systemImage: "car.fill")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                            .frame(width: 250, height: 60)
+                            .background(Color.blue, in: Capsule())
+                    }
                     
                     // --- AppState Info Section ---
                     VStack(alignment: .leading, spacing: 12) {
@@ -101,10 +115,46 @@ struct AboutView: View {
     }
 }
 
+private struct StreamingQualityMenu: View {
+    @Binding var selection: StreamingQuality
+
+    var body: some View {
+        Menu {
+            ForEach(StreamingQuality.allCases) { quality in
+                Button {
+                    selection = quality
+                } label: {
+                    if selection == quality {
+                        Label(quality.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(quality.rawValue)
+                    }
+                }
+            }
+        } label: {
+            if #available(iOS 26.0, *) {
+                Label("Streaming Quality: \(selection.rawValue)", systemImage: "speedometer")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 250, height: 60)
+                    .background(Color.blue)
+                    .glassEffect(in: .rect(cornerRadius: 30))
+            } else {
+                Label("Streaming Quality: \(selection.rawValue)", systemImage: "speedometer")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 250, height: 60)
+                    .background(Color.blue, in: Capsule())
+            }
+        }
+        .accessibilityLabel("Streaming quality")
+        .accessibilityValue(selection.rawValue)
+    }
+}
+
 #Preview {
     NavigationStack {
         AboutView()
             .environmentObject(AppState())
     }
 }
-

@@ -93,6 +93,16 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Library")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                #if os(iOS)
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    NavigationLink(destination: DownloadsView().environmentObject(appState)) {
+                        Image(systemName: "arrow.down")
+                    }
+                }
+                #endif
+            }
             .task {
                 if viewModel.views.isEmpty {
                     await viewModel.loadLibraryContent(appState: appState)

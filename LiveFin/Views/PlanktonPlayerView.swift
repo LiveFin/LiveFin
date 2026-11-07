@@ -213,6 +213,9 @@ final class PlanktonPlayerViewModel: ObservableObject {
     @Published var streamURL: URL? = nil
     @Published var errorMessage: String? = nil
     
+    // Offline / Local File Overrides
+    private let localFileURL: URL?
+    
     private var timeObserver: Any?
     private var itemStatusObserver: NSKeyValueObservation?
     private var playbackStateObserver: NSKeyValueObservation?
@@ -224,13 +227,14 @@ final class PlanktonPlayerViewModel: ObservableObject {
     
     var onFinishedPlaylist: (() -> Void)?
 
-    init(playlist: [JFItemDto], startIndex: Int, seriesName: String?, isShuffled: Bool = false, appState: AppState) {
+    init(playlist: [JFItemDto], startIndex: Int, seriesName: String?, isShuffled: Bool = false, appState: AppState, localFileURL: URL? = nil) {
         self.playlist = playlist
         self.drawerEpisodes = playlist
         self.currentIndex = startIndex
         self.seriesName = seriesName
         self.isShuffled = isShuffled
         self.appState = appState
+        self.localFileURL = localFileURL
         
         self.player.automaticallyWaitsToMinimizeStalling = true
         self.player.allowsExternalPlayback = true
@@ -260,7 +264,38 @@ final class PlanktonPlayerViewModel: ObservableObject {
         setupRemoteCommands()
     }
     
+    private var hasReportedStop = false
+    
+    private func reportStopStateIfNeeded() {
+        guard !hasReportedStop, let id = currentItem?.Id else { return }
+        hasReportedStop = true
+        
+        let ticks = Int64(currentTime * 10_000_000)
+        let totalTicks = Int64(duration * 10_000_000)
+        let isPlayed = duration > 0 && currentTime >= duration * 0.9
+        let finalTicks = isPlayed ? totalTicks : ticks
+        
+        #if os(iOS)
+        DownloadManager.shared.updatePlaybackProgress(
+            itemId: id,
+            positionTicks: finalTicks,
+            durationTicks: totalTicks,
+            isPlayed: isPlayed
+        )
+        #endif
+        
+        if !appState.accessToken.isEmpty {
+            let playSessionId = streamURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+                .queryItems?.first(where: { $0.name.caseInsensitiveCompare("PlaySessionId") == .orderedSame })?.value
+            appState.reportPlaybackStopped(itemId: id, positionTicks: finalTicks, playSessionId: playSessionId)
+            if isPlayed {
+                appState.markItemPlayed(itemId: id)
+            }
+        }
+    }
+
     func cleanup() {
+        reportStopStateIfNeeded()
         self.isSettingUpPlayerItem = false
         activeSubtitleTask?.cancel()
         if let obs = timeObserver {
@@ -389,6 +424,19 @@ final class PlanktonPlayerViewModel: ObservableObject {
     
     // MARK: - Playback Logic
     
+    private func resolveLocalFileURL(for item: JFItemDto) -> URL? {
+        #if os(iOS)
+        if let downloaded = DownloadManager.shared.downloadedItems.first(where: { $0.id == item.Id }) {
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let fileURL = docs.appendingPathComponent(downloaded.localVideoFilename)
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                return fileURL
+            }
+        }
+        #endif
+        return localFileURL
+    }
+
     func loadItem(at index: Int) {
         guard playlist.indices.contains(index) else {
             cleanup()
@@ -396,6 +444,7 @@ final class PlanktonPlayerViewModel: ObservableObject {
             return
         }
         
+        hasReportedStop = false
         let item = playlist[index]
         self.errorMessage = nil
         self.hasResumedCurrentItem = false
@@ -424,6 +473,12 @@ final class PlanktonPlayerViewModel: ObservableObject {
         
         self.activeChapters = []
         self.activeMarkers = []
+        
+        if resolveLocalFileURL(for: item) != nil {
+            // Offline Mode: Skip network requests and go straight to playing
+            Task { await self.playCurrentSelection(resumeTime: nil) }
+            return
+        }
         
         if !self.isShuffled {
             self.dynamicallyFetchNextEpisodes(for: item)
@@ -513,7 +568,6 @@ final class PlanktonPlayerViewModel: ObservableObject {
     
     private func playCurrentSelection(resumeTime: Double?) async {
         guard let item = currentItem else { return }
-        let base = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
         
         await MainActor.run {
             self.errorMessage = nil
@@ -521,6 +575,42 @@ final class PlanktonPlayerViewModel: ObservableObject {
             self.isBuffering = true
             self.player.pause()
         }
+        
+        // --- Offline Mode Bypass ---
+        let effectiveLocalURL = resolveLocalFileURL(for: item)
+        if let localUrl = effectiveLocalURL {
+            await MainActor.run {
+                self.streamURL = localUrl
+                
+                Task.detached { @MainActor in
+                    do {
+                        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
+                        try await AVAudioSession.sharedInstance().setActive(true)
+                    } catch {
+                        print("Failed to set audio session: \(error)")
+                    }
+                }
+                
+                let asset = AVURLAsset(url: localUrl)
+                let playerItem = AVPlayerItem(asset: asset)
+                
+                self.observeItem(playerItem)
+                self.player.replaceCurrentItem(with: playerItem)
+                self.player.play()
+                
+                self.updateNowPlayingInfo()
+                if !self.appState.accessToken.isEmpty {
+                    self.appState.reportPlaybackStart(itemId: item.Id, canSeek: true)
+                }
+                if let targetTime = resumeTime {
+                    self.seek(to: targetTime)
+                }
+            }
+            return
+        }
+        // ---------------------------
+        
+        let base = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
         
         do {
             // ONLY pass the SubtitleStreamIndex if it's an image format (PGS/ASS) that REQUIRES burn-in
@@ -540,6 +630,7 @@ final class PlanktonPlayerViewModel: ObservableObject {
                 deviceId: appState.deviceId,
                 deviceName: appState.clientDevice,
                 clientVersion: appState.clientVersion,
+                maxBitrate: appState.streamingQuality.maxBitrate,
                 enableDirectPlay: true,
                 enableDirectStream: true,
                 enableTranscoding: true,
@@ -682,7 +773,7 @@ final class PlanktonPlayerViewModel: ObservableObject {
                         self.hasResumedCurrentItem = true
                         if let ticks = self.currentItem?.UserData?.PlaybackPositionTicks, ticks > 0 {
                             let secondsToResume = Double(ticks) / 10_000_000.0
-                            if secondsToResume < self.duration * 0.95 {
+                            if self.duration <= 0 || secondsToResume < self.duration * 0.95 {
                                 self.seek(to: secondsToResume)
                             }
                         }
@@ -701,41 +792,60 @@ final class PlanktonPlayerViewModel: ObservableObject {
         
         let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            guard let self = self, let currentItem = self.currentItem else { return }
-            
-            if !self.isScrubbing && !self.isSeeking {
-                self.currentTime = time.seconds
-            }
-            
-            // Subtitle Sync Engine (Only used if native HLS tracks aren't active)
-            if !self.vttCues.isEmpty {
-                let currentSecs = time.seconds
-                if let activeCue = self.vttCues.first(where: { currentSecs >= $0.startTime && currentSecs <= $0.endTime }) {
-                    if self.currentSubtitleText != activeCue.text {
-                        self.currentSubtitleText = activeCue.text
+            Task { @MainActor [weak self] in
+                guard let self = self, let currentItem = self.currentItem else { return }
+                
+                if !self.isScrubbing && !self.isSeeking {
+                    self.currentTime = time.seconds
+                }
+                
+                // Subtitle Sync Engine (Only used if native HLS tracks aren't active)
+                if !self.vttCues.isEmpty {
+                    let currentSecs = time.seconds
+                    if let activeCue = self.vttCues.first(where: { currentSecs >= $0.startTime && currentSecs <= $0.endTime }) {
+                        if self.currentSubtitleText != activeCue.text {
+                            self.currentSubtitleText = activeCue.text
+                        }
+                    } else {
+                        if !self.currentSubtitleText.isEmpty {
+                            self.currentSubtitleText = ""
+                        }
                     }
                 } else {
                     if !self.currentSubtitleText.isEmpty {
                         self.currentSubtitleText = ""
                     }
                 }
-            } else {
-                if !self.currentSubtitleText.isEmpty {
-                    self.currentSubtitleText = ""
+                
+                if self.isEpisode && self.hasNextEpisode && self.autoPlayNextEpisode && !self.countdownDismissed && !self.showNextEpisodeCountdown {
+                    if let triggerTime = self.creditsStartTime, time.seconds >= triggerTime {
+                        self.startNextEpisodeCountdown()
+                    }
                 }
-            }
-            
-            if self.isEpisode && self.hasNextEpisode && self.autoPlayNextEpisode && !self.countdownDismissed && !self.showNextEpisodeCountdown {
-                if let triggerTime = self.creditsStartTime, time.seconds >= triggerTime {
-                    self.startNextEpisodeCountdown()
-                }
-            }
-            
-            let ticks = Int64(time.seconds * 10_000_000)
-            if abs(ticks - self.lastReportedTicks) > 100_000_000 {
-                self.lastReportedTicks = ticks
-                Task {
-                    self.appState.reportPlaybackProgress(itemId: currentItem.Id, positionTicks: ticks, canSeek: true, isPaused: !self.isPlaying)
+                
+                let ticks = Int64(time.seconds * 10_000_000)
+                if abs(ticks - self.lastReportedTicks) > 100_000_000 {
+                    self.lastReportedTicks = ticks
+                    
+                    #if os(iOS)
+                    let totalTicks = Int64(self.duration * 10_000_000)
+                    let isPlayed = self.duration > 0 && time.seconds >= self.duration * 0.9
+                    DownloadManager.shared.updatePlaybackProgress(
+                        itemId: currentItem.Id,
+                        positionTicks: ticks,
+                        durationTicks: totalTicks,
+                        isPlayed: isPlayed
+                    )
+                    #endif
+                    
+                    if !self.appState.accessToken.isEmpty {
+                        self.appState.reportPlaybackProgress(
+                            itemId: currentItem.Id,
+                            positionTicks: ticks,
+                            canSeek: true,
+                            isPaused: !self.isPlaying
+                        )
+                    }
                 }
             }
         }
@@ -796,9 +906,24 @@ final class PlanktonPlayerViewModel: ObservableObject {
         let totalTicks = Int64(duration * 10_000_000)
         let playSessionId = streamURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
             .queryItems?.first(where: { $0.name.caseInsensitiveCompare("PlaySessionId") == .orderedSame })?.value
-        appState.reportPlaybackStopped(itemId: currentItem.Id, positionTicks: totalTicks, playSessionId: playSessionId)
+        
+        #if os(iOS)
+        DownloadManager.shared.updatePlaybackProgress(
+            itemId: currentItem.Id,
+            positionTicks: totalTicks,
+            durationTicks: totalTicks,
+            isPlayed: true
+        )
+        #endif
+        
+        if !appState.accessToken.isEmpty {
+            appState.reportPlaybackStopped(itemId: currentItem.Id, positionTicks: totalTicks, playSessionId: playSessionId)
+            appState.markItemPlayed(itemId: currentItem.Id)
+        }
+        hasReportedStop = true
         
         if hasNextEpisode && autoPlayNextEpisode {
+            hasReportedStop = false
             skipToNextEpisode()
         } else {
             cleanup()
@@ -816,7 +941,21 @@ final class PlanktonPlayerViewModel: ObservableObject {
         if let id = currentItem?.Id {
             let ticks = Int64(currentTime * 10_000_000)
             let isPausedNow = (player.timeControlStatus == .paused)
-            appState.reportPlaybackProgress(itemId: id, positionTicks: ticks, canSeek: true, isPaused: isPausedNow)
+            
+            #if os(iOS)
+            let totalTicks = Int64(duration * 10_000_000)
+            let isPlayed = duration > 0 && currentTime >= duration * 0.9
+            DownloadManager.shared.updatePlaybackProgress(
+                itemId: id,
+                positionTicks: ticks,
+                durationTicks: totalTicks,
+                isPlayed: isPlayed
+            )
+            #endif
+            
+            if !appState.accessToken.isEmpty {
+                appState.reportPlaybackProgress(itemId: id, positionTicks: ticks, canSeek: true, isPaused: isPausedNow)
+            }
         }
     }
     
@@ -891,12 +1030,7 @@ final class PlanktonPlayerViewModel: ObservableObject {
     }
     
     func stopAndDismiss() {
-        if let id = currentItem?.Id {
-            let ticks = Int64(currentTime * 10_000_000)
-            let playSessionId = streamURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
-                .queryItems?.first(where: { $0.name.caseInsensitiveCompare("PlaySessionId") == .orderedSame })?.value
-            appState.reportPlaybackStopped(itemId: id, positionTicks: ticks, playSessionId: playSessionId)
-        }
+        reportStopStateIfNeeded()
         cleanup()
         onFinishedPlaylist?()
     }
@@ -1067,8 +1201,33 @@ final class PlanktonPlayerViewModel: ObservableObject {
     
     // MARK: - Now Playing
     
+    #if os(iOS)
+    private func loadLocalArtwork(for item: JFItemDto, isEpisode: Bool) -> UIImage? {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        if let downloaded = DownloadManager.shared.downloadedItems.first(where: { $0.id == item.Id }) {
+            if isEpisode {
+                if let sThumb = downloaded.localSeriesImageFilename {
+                    let path = docs.appendingPathComponent(sThumb).path
+                    if let img = UIImage(contentsOfFile: path) { return img }
+                }
+                if let epThumb = downloaded.localImageFilename {
+                    let path = docs.appendingPathComponent(epThumb).path
+                    if let img = UIImage(contentsOfFile: path) { return img }
+                }
+            } else {
+                if let mThumb = downloaded.localImageFilename {
+                    let path = docs.appendingPathComponent(mThumb).path
+                    if let img = UIImage(contentsOfFile: path) { return img }
+                }
+            }
+        }
+        return nil
+    }
+    #endif
+
     private func updateNowPlayingInfo() {
         guard let item = currentItem else { return }
+        
         let isEpisodeVal = item.Type.lowercased() == "episode"
         let activeSeriesName = seriesName ?? item.SeriesName
         
@@ -1094,9 +1253,16 @@ final class PlanktonPlayerViewModel: ObservableObject {
         }
         nowPlayingInfo[MPNowPlayingInfoPropertyMediaType] = 2
         
+        #if os(iOS)
+        if let localArtwork = loadLocalArtwork(for: item, isEpisode: isEpisodeVal) {
+            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: localArtwork.size) { _ in localArtwork }
+        }
+        #endif
+        
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nowPlayingInfo
         updateNowPlayingPlaybackState()
         
+        guard !appState.serverURL.isEmpty && !appState.accessToken.isEmpty else { return }
         let base = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
         
         if isEpisodeVal {
@@ -1560,10 +1726,10 @@ struct PlanktonPlayerView: View {
     
     let onPlaybackError: ((String) -> Void)?
     
-    init(playlist: [JFItemDto], startIndex: Int, seriesName: String?, isShuffled: Bool = false, appState: AppState, onPlaybackError: ((String) -> Void)? = nil) {
+    init(playlist: [JFItemDto], startIndex: Int, seriesName: String?, isShuffled: Bool = false, appState: AppState, localFileURL: URL? = nil, onPlaybackError: ((String) -> Void)? = nil) {
         AppDelegate.orientationLock = UIDevice.isiPhoneDuo ? .allButUpsideDown : .landscape
         self.onPlaybackError = onPlaybackError
-        _vm = StateObject(wrappedValue: PlanktonPlayerViewModel(playlist: playlist, startIndex: startIndex, seriesName: seriesName, isShuffled: isShuffled, appState: appState))
+        _vm = StateObject(wrappedValue: PlanktonPlayerViewModel(playlist: playlist, startIndex: startIndex, seriesName: seriesName, isShuffled: isShuffled, appState: appState, localFileURL: localFileURL))
     }
     
     var body: some View {
@@ -2580,6 +2746,7 @@ struct PlanktonPlayerModifier: ViewModifier {
     let seriesName: String?
     let isShuffled: Bool
     let onPlaybackError: ((String) -> Void)?
+    let localFileURL: URL? // Added for offline playback
     
     @EnvironmentObject var appState: AppState
     
@@ -2593,6 +2760,7 @@ struct PlanktonPlayerModifier: ViewModifier {
                         seriesName: seriesName,
                         isShuffled: isShuffled,
                         appState: appState,
+                        localFileURL: localFileURL,
                         onPlaybackError: onPlaybackError
                     )
                     .environmentObject(appState)
@@ -2610,6 +2778,7 @@ extension View {
         startIndex: Int = 0,
         seriesName: String? = nil,
         isShuffled: Bool = false,
+        localFileURL: URL? = nil,
         onPlaybackError: ((String) -> Void)? = nil
     ) -> some View {
         self.modifier(PlanktonPlayerModifier(
@@ -2618,7 +2787,8 @@ extension View {
             startIndex: startIndex,
             seriesName: seriesName,
             isShuffled: isShuffled,
-            onPlaybackError: onPlaybackError
+            onPlaybackError: onPlaybackError,
+            localFileURL: localFileURL
         ))
     }
 }
