@@ -40,6 +40,25 @@ struct JFTimerResponse: Decodable {
     let Id: String
 }
 
+// Cached ISO8601 formatters to prevent heavy allocations on every date access
+private enum ISO8601FormatterCache {
+    static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    static let standard: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    
+    static func parse(_ string: String?) -> Date? {
+        guard let string, !string.isEmpty else { return nil }
+        return fractional.date(from: string) ?? standard.date(from: string)
+    }
+}
+
 // Represents an active timer returned by the server for scheduled items
 struct JFTimer: Identifiable, Codable {
     let Id: String
@@ -61,6 +80,10 @@ struct JFTimer: Identifiable, Codable {
     }
     let ProgramInfo: JFProgramInfo?
     
+    // Pre-parsed cached dates to eliminate expensive parsing during sorting and UI rendering
+    let parsedStartDate: Date?
+    let parsedEndDate: Date?
+    
     // Conforms to Identifiable using Jellyfin's uppercase Id
     var id: String { Id }
     
@@ -68,22 +91,79 @@ struct JFTimer: Identifiable, Codable {
         ProgramInfo?.ImageTags?["Primary"]
     }
     
-    var parsedStartDate: Date? {
-        guard let s = StartDate else { return nil }
-        let isoFrac = ISO8601DateFormatter()
-        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let isoPlain = ISO8601DateFormatter()
-        isoPlain.formatOptions = [.withInternetDateTime]
-        return isoFrac.date(from: s) ?? isoPlain.date(from: s)
+    enum CodingKeys: String, CodingKey {
+        case Id, ProgramId, ChannelId, Name, Overview, StartDate, EndDate
+        case ChannelName, Status, PrePaddingSeconds, PostPaddingSeconds
+        case SeriesTimerId, ProgramInfo
     }
     
-    var parsedEndDate: Date? {
-        guard let s = EndDate else { return nil }
-        let isoFrac = ISO8601DateFormatter()
-        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let isoPlain = ISO8601DateFormatter()
-        isoPlain.formatOptions = [.withInternetDateTime]
-        return isoFrac.date(from: s) ?? isoPlain.date(from: s)
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.Id = try container.decode(String.self, forKey: .Id)
+        self.ProgramId = try container.decodeIfPresent(String.self, forKey: .ProgramId)
+        self.ChannelId = try container.decodeIfPresent(String.self, forKey: .ChannelId)
+        self.Name = try container.decodeIfPresent(String.self, forKey: .Name)
+        self.Overview = try container.decodeIfPresent(String.self, forKey: .Overview)
+        self.StartDate = try container.decodeIfPresent(String.self, forKey: .StartDate)
+        self.EndDate = try container.decodeIfPresent(String.self, forKey: .EndDate)
+        self.ChannelName = try container.decodeIfPresent(String.self, forKey: .ChannelName)
+        self.Status = try container.decodeIfPresent(String.self, forKey: .Status)
+        self.PrePaddingSeconds = try container.decodeIfPresent(Int.self, forKey: .PrePaddingSeconds)
+        self.PostPaddingSeconds = try container.decodeIfPresent(Int.self, forKey: .PostPaddingSeconds)
+        self.SeriesTimerId = try container.decodeIfPresent(String.self, forKey: .SeriesTimerId)
+        self.ProgramInfo = try container.decodeIfPresent(JFProgramInfo.self, forKey: .ProgramInfo)
+        
+        self.parsedStartDate = ISO8601FormatterCache.parse(self.StartDate)
+        self.parsedEndDate = ISO8601FormatterCache.parse(self.EndDate)
+    }
+    
+    init(
+        Id: String,
+        ProgramId: String? = nil,
+        ChannelId: String? = nil,
+        Name: String? = nil,
+        Overview: String? = nil,
+        StartDate: String? = nil,
+        EndDate: String? = nil,
+        ChannelName: String? = nil,
+        Status: String? = nil,
+        PrePaddingSeconds: Int? = nil,
+        PostPaddingSeconds: Int? = nil,
+        SeriesTimerId: String? = nil,
+        ProgramInfo: JFProgramInfo? = nil
+    ) {
+        self.Id = Id
+        self.ProgramId = ProgramId
+        self.ChannelId = ChannelId
+        self.Name = Name
+        self.Overview = Overview
+        self.StartDate = StartDate
+        self.EndDate = EndDate
+        self.ChannelName = ChannelName
+        self.Status = Status
+        self.PrePaddingSeconds = PrePaddingSeconds
+        self.PostPaddingSeconds = PostPaddingSeconds
+        self.SeriesTimerId = SeriesTimerId
+        self.ProgramInfo = ProgramInfo
+        self.parsedStartDate = ISO8601FormatterCache.parse(StartDate)
+        self.parsedEndDate = ISO8601FormatterCache.parse(EndDate)
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(Id, forKey: .Id)
+        try container.encodeIfPresent(ProgramId, forKey: .ProgramId)
+        try container.encodeIfPresent(ChannelId, forKey: .ChannelId)
+        try container.encodeIfPresent(Name, forKey: .Name)
+        try container.encodeIfPresent(Overview, forKey: .Overview)
+        try container.encodeIfPresent(StartDate, forKey: .StartDate)
+        try container.encodeIfPresent(EndDate, forKey: .EndDate)
+        try container.encodeIfPresent(ChannelName, forKey: .ChannelName)
+        try container.encodeIfPresent(Status, forKey: .Status)
+        try container.encodeIfPresent(PrePaddingSeconds, forKey: .PrePaddingSeconds)
+        try container.encodeIfPresent(PostPaddingSeconds, forKey: .PostPaddingSeconds)
+        try container.encodeIfPresent(SeriesTimerId, forKey: .SeriesTimerId)
+        try container.encodeIfPresent(ProgramInfo, forKey: .ProgramInfo)
     }
 }
 
@@ -94,6 +174,9 @@ struct JFSeriesTimer: Identifiable, Codable {
     let Name: String?
     let RecordAnyTime: Bool?
     let RecordNewOnly: Bool?
+    let RecordAnyChannel: Bool?
+    let PrePaddingSeconds: Int?
+    let PostPaddingSeconds: Int?
     let SeriesId: String? // Note: not actually part of Jellyfin's SeriesTimerInfoDto; the server never populates this.
     let ProgramId: String?
     let ImageTags: [String: String]?

@@ -13,9 +13,17 @@ import Combine
 final class RecordingsViewModel: ObservableObject {
     @Published var scheduledTimers: [JFTimer] = []
     @Published var scheduledSeriesTimers: [JFSeriesTimer] = []
+    @Published var inProgressTimers: [JFTimer] = []
+    @Published var upcomingTimers: [JFTimer] = []
+    @Published var individualProgramTimers: [JFTimer] = []
+    @Published var seriesEpisodeTimers: [JFTimer] = []
     @Published var pastRecordings: [JFItemDto] = [] // Mapped directly for MediaItemDetailView
     @Published var isInitialLoad = true
+    @Published var isScheduledLoading = true
+    @Published var isRecordedLoading = true
     @Published var hasDvrAccess = true
+    
+    static let liveOrPendingStatuses: Set<String> = ["New", "InProgress", "ConflictedOk"]
     
     private let appState: AppState
     private var activeFetchTask: Task<Void, Never>?
@@ -36,23 +44,56 @@ final class RecordingsViewModel: ObservableObject {
     }
 
     private func performFetchAll() async {
-        // Fire all three requests independently so each one publishes to the UI
-        // the moment IT finishes, instead of the whole view waiting on whichever
-        // endpoint happens to be slowest (previously gated behind a single
-        // `try await (timers, seriesTimers, recordings)` tuple, which blocks
-        // ALL three arrays from updating until the slowest call returns).
+        // Kick off scheduled items (timers + series timers) and recordings concurrently.
+        // Scheduled timers and series timers publish as soon as they finish,
+        // allowing upcoming recordings to render immediately without waiting for the
+        // potentially large past recordings library to finish downloading.
+        async let scheduledFetch: Void = loadScheduledData()
+        async let recordingsFetch: Void = loadRecordings()
+        
+        _ = await scheduledFetch
+        isScheduledLoading = false
+        isInitialLoad = false
+        
+        _ = await recordingsFetch
+        isRecordedLoading = false
+    }
+
+    private func loadScheduledData() async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.loadTimers() }
             group.addTask { await self.loadSeriesTimers() }
-            group.addTask { await self.loadRecordings() }
         }
-        isInitialLoad = false
     }
 
     private func loadTimers() async {
         do {
             let t = try await fetchTimers()
-            self.scheduledTimers = t.sorted { ($0.parsedStartDate ?? .distantFuture) < ($1.parsedStartDate ?? .distantFuture) }
+            let sorted = t.sorted { ($0.parsedStartDate ?? .distantFuture) < ($1.parsedStartDate ?? .distantFuture) }
+            self.scheduledTimers = sorted
+            
+            let deadStatuses: Set<String> = ["completed", "cancelled", "canceled", "error", "conflictednotok"]
+            
+            self.inProgressTimers = sorted.filter {
+                ($0.Status ?? "").lowercased() == "inprogress"
+            }
+            
+            let validUpcoming = sorted.filter {
+                let statusLower = ($0.Status ?? "").lowercased()
+                if deadStatuses.contains(statusLower) { return false }
+                if statusLower == "inprogress" { return false }
+                // Only exclude if end date is clearly in the past (by more than 15 minutes)
+                if let end = $0.parsedEndDate, end.addingTimeInterval(900) < Date() { return false }
+                return true
+            }
+            
+            self.upcomingTimers = validUpcoming
+            self.individualProgramTimers = validUpcoming.filter {
+                $0.SeriesTimerId == nil || $0.SeriesTimerId?.isEmpty == true
+            }
+            self.seriesEpisodeTimers = validUpcoming.filter {
+                $0.SeriesTimerId != nil && !($0.SeriesTimerId!.isEmpty)
+            }
         } catch is CancellationError {
             // View disappeared / rapid refresh — leave existing state alone.
         } catch {
@@ -95,9 +136,21 @@ final class RecordingsViewModel: ObservableObject {
                 }
             }
             
-            struct JFQueryResult<T: Codable>: Codable { let Items: [T] }
-            let parsed = try JSONDecoder().decode(JFQueryResult<JFTimer>.self, from: data)
-            return parsed.Items
+            struct JFQueryResult: Decodable {
+                let Items: [JFTimer]?
+                let items: [JFTimer]?
+            }
+            if let result = try? JSONDecoder().decode(JFQueryResult.self, from: data) {
+                if let items = result.Items ?? result.items {
+                    return items
+                }
+            }
+            
+            if let direct = try? JSONDecoder().decode([JFTimer].self, from: data) {
+                return direct
+            }
+            
+            return []
         } catch {
             if let urlError = error as? URLError, urlError.code == .cancelled { throw CancellationError() }
             print("Failed to fetch timers: \(error)")
@@ -182,6 +235,10 @@ final class RecordingsViewModel: ObservableObject {
             if let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) {
                 // Instantly remove it from the UI upon success
                 self.scheduledTimers.removeAll { $0.Id == id }
+                self.inProgressTimers.removeAll { $0.Id == id }
+                self.upcomingTimers.removeAll { $0.Id == id }
+                self.individualProgramTimers.removeAll { $0.Id == id }
+                self.seriesEpisodeTimers.removeAll { $0.Id == id }
                 Task { await JellyfinTimerCache.shared.clearCache() }
             }
         } catch {
@@ -205,6 +262,24 @@ final class RecordingsViewModel: ObservableObject {
             }
         } catch {
             print("Failed to cancel series timer: \(error)")
+        }
+    }
+    
+    func deleteRecording(id: String) async {
+        let cleanBaseURL = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
+        guard let url = URL(string: cleanBaseURL)?.appendingPathComponent("LiveTv/Recordings/\(id)") else { return }
+        
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        if !appState.accessToken.isEmpty { request.setValue(appState.accessToken, forHTTPHeaderField: "X-Emby-Token") }
+        
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            if let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) {
+                self.pastRecordings.removeAll { $0.Id == id }
+            }
+        } catch {
+            print("Failed to delete recording: \(error)")
         }
     }
 }
