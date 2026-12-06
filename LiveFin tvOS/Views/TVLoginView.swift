@@ -87,7 +87,7 @@ struct TVLoginView: View {
     private var serverEntryView: some View {
         VStack(spacing: 24) {
             Text("Enter your Jellyfin server address")
-                .font(.title3)
+                .font(.system(size: 26, weight: .medium))
                 .foregroundColor(.white.opacity(0.9))
 
             TextField("e.g. 192.168.1.100:8096", text: $server)
@@ -97,7 +97,7 @@ struct TVLoginView: View {
                 .frame(maxWidth: 900)
 
             if let error {
-                Text(error).foregroundColor(.red).font(.callout)
+                Text(error).foregroundColor(.red).font(.system(size: 22))
             }
 
             Button {
@@ -120,7 +120,7 @@ struct TVLoginView: View {
     private var userSelectionView: some View {
         VStack(spacing: 40) {
             Text("Who's watching?")
-                .font(.title2)
+                .font(.system(size: 36, weight: .bold))
                 .foregroundColor(.white.opacity(0.9))
             
             ScrollView(.horizontal, showsIndicators: false) {
@@ -142,7 +142,7 @@ struct TVLoginView: View {
                             VStack(spacing: 16) {
                                 userAvatar(for: user)
                                 Text(user.Name)
-                                    .font(.title3)
+                                    .font(.system(size: 24, weight: .semibold))
                                     .lineLimit(1)
                             }
                             .frame(width: 220)
@@ -163,7 +163,7 @@ struct TVLoginView: View {
                                 Circle().fill(Color.white.opacity(0.2)).frame(width: 150, height: 150)
                                 Image(systemName: "tv.and.mediabox.fill").font(.system(size: 60)).foregroundColor(.white)
                             }
-                            Text("Quick Connect").font(.title3)
+                            Text("Quick Connect").font(.system(size: 24, weight: .semibold))
                         }
                         .frame(width: 220)
                         .padding(.vertical, 20)
@@ -183,7 +183,7 @@ struct TVLoginView: View {
                                 Circle().fill(Color.white.opacity(0.1)).frame(width: 150, height: 150)
                                 Image(systemName: "person.badge.key.fill").font(.system(size: 60)).foregroundColor(.white)
                             }
-                            Text("Manual Login").font(.title3)
+                            Text("Manual Login").font(.system(size: 24, weight: .semibold))
                         }
                         .frame(width: 220)
                         .padding(.vertical, 20)
@@ -212,7 +212,7 @@ struct TVLoginView: View {
             if let user = selectedUser {
                 userAvatar(for: user)
                 Text(user.Name)
-                    .font(.title)
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundColor(.white)
             }
             
@@ -222,7 +222,7 @@ struct TVLoginView: View {
                 .frame(maxWidth: 900)
             
             if let error {
-                Text(error).foregroundColor(.red).font(.callout)
+                Text(error).foregroundColor(.red).font(.system(size: 22))
             }
             
             Button {
@@ -260,7 +260,7 @@ struct TVLoginView: View {
                 .onSubmit { performLogin() }
 
             if let error {
-                Text(error).foregroundColor(.red).font(.callout)
+                Text(error).foregroundColor(.red).font(.system(size: 22))
             }
 
             Button {
@@ -296,7 +296,7 @@ struct TVLoginView: View {
     private var quickConnectView: some View {
         VStack(spacing: 20) {
             Text("On your phone or computer, sign in to this server and go to your account's Quick Connect settings. Enter the code below.")
-                .font(.body)
+                .font(.system(size: 24))
                 .foregroundColor(.white.opacity(0.9))
                 .multilineTextAlignment(.center)
 
@@ -313,12 +313,12 @@ struct TVLoginView: View {
 
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("Waiting for approval…").font(.callout).foregroundColor(.white.opacity(0.8))
+                    Text("Waiting for approval…").font(.system(size: 22)).foregroundColor(.white.opacity(0.8))
                 }
             }
 
             if let error {
-                Text(error).foregroundColor(.red).font(.callout).multilineTextAlignment(.center)
+                Text(error).foregroundColor(.red).font(.system(size: 22)).multilineTextAlignment(.center)
             }
 
             HStack(spacing: 24) {

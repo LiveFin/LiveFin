@@ -30,7 +30,7 @@ struct TVProgramView: View {
 
                 if let overview = program.overview, !overview.isEmpty {
                     Text(overview)
-                        .font(.title3)
+                        .font(.system(size: 26))
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 60)
@@ -84,12 +84,12 @@ struct TVProgramView: View {
                 }
 
                 Text(program.name)
-                    .font(.system(size: 40, weight: .bold))
+                    .font(.system(size: 44, weight: .bold))
                     .foregroundColor(.primary)
 
                 if let subtitle = vm.primarySubtitleLine() {
                     Text(subtitle)
-                        .font(.title3)
+                        .font(.system(size: 26, weight: .medium))
                         .foregroundColor(.secondary)
                 }
 
@@ -102,14 +102,14 @@ struct TVProgramView: View {
                         Text(rating)
                     }
                 }
-                .font(.title3)
+                .font(.system(size: 24, weight: .medium))
                 .foregroundColor(.secondary)
 
                 if !vm.chips().isEmpty {
                     HStack(spacing: 10) {
                         ForEach(vm.chips(), id: \.self) { chip in
                             Text(chip)
-                                .font(.callout.weight(.medium))
+                                .font(.system(size: 20, weight: .medium))
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 6)
                                 .background(Color.platformTertiaryFill)
@@ -122,7 +122,7 @@ struct TVProgramView: View {
                     handlePlayAction()
                 } label: {
                     Label("Play", systemImage: "play.fill")
-                        .font(.title3.weight(.semibold))
+                        .font(.system(size: 24, weight: .semibold))
                         .padding(.horizontal, 8)
                 }
                 .buttonStyle(.card)
@@ -207,7 +207,7 @@ struct TVProgramView: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 30, weight: .bold))
+            .font(.system(size: 36, weight: .bold))
             .padding(.horizontal, 60)
     }
 }

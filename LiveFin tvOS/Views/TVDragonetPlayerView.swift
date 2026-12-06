@@ -13,15 +13,139 @@ import AVFoundation
 struct DragonetPlayerPlayer: UIViewRepresentable {
     let player: AVPlayer
     var canBecomeFocused: Bool = false
+    var onSelectPress: (() -> Void)? = nil
+    var onSwipeDown: (() -> Void)? = nil
+    var onSwipeUp: (() -> Void)? = nil
+    var onPiPStatusChanged: ((Bool) -> Void)? = nil
+    var onRequestPiP: Binding<Bool>? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
 
     func makeUIView(context: Context) -> DragonetPlayerUIView {
         let view = DragonetPlayerUIView()
         view.player = player
+        context.coordinator.setupPiP(layer: view.playerLayer)
+        
+        let selectTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        selectTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.select.rawValue)]
+        selectTap.cancelsTouchesInView = false
+        view.addGestureRecognizer(selectTap)
+        
+        let touchTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        touchTap.cancelsTouchesInView = false
+        view.addGestureRecognizer(touchTap)
+        
+        let swipeDown = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSwipeDown))
+        swipeDown.direction = .down
+        swipeDown.cancelsTouchesInView = false
+        view.addGestureRecognizer(swipeDown)
+
+        let swipeUp = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSwipeUp))
+        swipeUp.direction = .up
+        swipeUp.cancelsTouchesInView = false
+        view.addGestureRecognizer(swipeUp)
+        
         return view
     }
 
     func updateUIView(_ uiView: DragonetPlayerUIView, context: Context) {
         uiView.player = player
+        context.coordinator.parent = self
+        context.coordinator.setupPiP(layer: uiView.playerLayer)
+        
+        if let req = onRequestPiP?.wrappedValue, req {
+            DispatchQueue.main.async {
+                self.onRequestPiP?.wrappedValue = false
+                context.coordinator.startPiP()
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, AVPictureInPictureControllerDelegate {
+        var parent: DragonetPlayerPlayer
+        var pipController: AVPictureInPictureController?
+        private var resignActiveObserver: NSObjectProtocol?
+        private var isPiPActive = false
+
+        init(_ parent: DragonetPlayerPlayer) {
+            self.parent = parent
+            super.init()
+            resignActiveObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self else { return }
+                if self.parent.player.timeControlStatus == .playing && !self.isPiPActive {
+                    self.startPiP()
+                }
+            }
+        }
+
+        deinit {
+            if let obs = resignActiveObserver {
+                NotificationCenter.default.removeObserver(obs)
+            }
+        }
+
+        func setupPiP(layer: AVPlayerLayer) {
+            guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+            if pipController == nil || pipController?.playerLayer !== layer {
+                pipController = AVPictureInPictureController(playerLayer: layer)
+                pipController?.delegate = self
+                #if os(iOS)
+                pipController?.canStartPictureInPictureAutomaticallyFromInline = true
+                #endif
+            }
+        }
+
+        func startPiP() {
+            guard let pip = pipController, pip.isPictureInPicturePossible else { return }
+            pip.startPictureInPicture()
+        }
+
+        @objc func handleTap() {
+            parent.onSelectPress?()
+        }
+
+        @objc func handleSwipeDown() {
+            parent.onSwipeDown?()
+        }
+
+        @objc func handleSwipeUp() {
+            parent.onSwipeUp?()
+        }
+
+        // MARK: - AVPictureInPictureControllerDelegate
+        func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+            isPiPActive = true
+            parent.onPiPStatusChanged?(true)
+        }
+
+        func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+            isPiPActive = true
+            parent.onPiPStatusChanged?(true)
+        }
+
+        func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+            isPiPActive = false
+            parent.onPiPStatusChanged?(false)
+            if UIApplication.shared.applicationState == .background {
+                parent.player.pause()
+            }
+        }
+
+        func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+            print("Native PiP failed: \(error.localizedDescription)")
+            isPiPActive = false
+            parent.onPiPStatusChanged?(false)
+        }
+
+        func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+            completionHandler(true)
+        }
     }
 }
 
@@ -37,7 +161,7 @@ class DragonetPlayerUIView: UIView {
     }
 
     override class var layerClass: AnyClass { AVPlayerLayer.self }
-    private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 
     override var canBecomeFocused: Bool { false }
 }
@@ -48,35 +172,48 @@ enum DragonetFocusTarget: Hashable {
     case captions
     case channels
     case multiView
+    case pip
     case scrubber
 }
 
 struct TVDragonetPlayerView: View {
     let initialChannel: JFChannel
     var customPlayer: AVPlayer? = nil
+    var initialChannels: [JFChannel] = []
+    var initialPrograms: [String: JFProgram] = [:]
     var onMinimize: (() -> Void)? = nil
+    var onChannelChanged: ((JFChannel) -> Void)? = nil
     
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
     
     @State private var currentChannel: JFChannel
+    @State private var channels: [JFChannel] = []
+    @State private var channelPrograms: [String: JFProgram] = [:]
     @State private var player: AVPlayer?
     @State private var errorMessage: String? = nil
     @State private var isBuffering = true
+    @State private var hasRenderedVideo = false
+    @State private var lastPlaybackTime: CMTime = .invalid
     
     @State private var controlsVisible = true
     @State private var isPlaying = true
     @State private var showMultiView = false
     @State private var showChannelPicker = false
+    @State private var showChannelDrawer = false
     @State private var showSettingsPanel = false
+    @State private var onRequestPiP = false
+    @State private var isNativePiPActive = false
     @State private var hideControlsTask: Task<Void, Never>?
     @FocusState private var focusedTarget: DragonetFocusTarget?
+    @FocusState private var focusedChannelId: String?
     
     // Scrubber state & program timing
     @State private var streamStartAbsoluteDate: Date = Date()
     @State private var currentSeconds: Double = 0
     @State private var durationSeconds: Double = 0
     @State private var isScrubbing = false
+    @State private var isAtLiveEdge = true
     @State private var timeObserverToken: Any?
     @State private var scrubPreviewSeconds: Double?
     @State private var scrubCommitTask: Task<Void, Never>?
@@ -92,14 +229,27 @@ struct TVDragonetPlayerView: View {
     // Playback monitor
     let playbackMonitorTimer = Timer.publish(every: 1.0, on: .main, in: .common).autoconnect()
     
-    init(channel: JFChannel, customPlayer: AVPlayer? = nil, onMinimize: (() -> Void)? = nil) {
+    init(
+        channel: JFChannel,
+        customPlayer: AVPlayer? = nil,
+        initialChannels: [JFChannel] = [],
+        initialPrograms: [String: JFProgram] = [:],
+        onMinimize: (() -> Void)? = nil,
+        onChannelChanged: ((JFChannel) -> Void)? = nil
+    ) {
         self.initialChannel = channel
         self.customPlayer = customPlayer
+        self.initialChannels = initialChannels
+        self.initialPrograms = initialPrograms
         self.onMinimize = onMinimize
+        self.onChannelChanged = onChannelChanged
         self._currentChannel = State(initialValue: channel)
+        self._channels = State(initialValue: initialChannels)
+        self._channelPrograms = State(initialValue: initialPrograms)
         if let customPlayer = customPlayer {
             self._player = State(initialValue: customPlayer)
-            self._isBuffering = State(initialValue: false)
+            self._isBuffering = State(initialValue: true)
+            self._hasRenderedVideo = State(initialValue: false)
         }
     }
     
@@ -117,7 +267,10 @@ struct TVDragonetPlayerView: View {
     }
     
     private var currentAbsoluteDate: Date {
-        streamStartAbsoluteDate.addingTimeInterval(scrubPreviewSeconds ?? currentSeconds)
+        if isAtLiveEdge {
+            return Date()
+        }
+        return streamStartAbsoluteDate.addingTimeInterval(scrubPreviewSeconds ?? currentSeconds)
     }
     
     private var programProgress: Double {
@@ -135,37 +288,101 @@ struct TVDragonetPlayerView: View {
             Color.black.ignoresSafeArea()
             
             if let player = player {
-                DragonetPlayerPlayer(player: player)
-                    .ignoresSafeArea()
+                DragonetPlayerPlayer(
+                    player: player,
+                    onSelectPress: {
+                        if !controlsVisible && !showChannelDrawer {
+                            showControls()
+                        }
+                    },
+                    onSwipeDown: {
+                        if !showChannelDrawer {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                showChannelDrawer = true
+                            }
+                            controlsVisible = false
+                            hideControlsTask?.cancel()
+                            focusedTarget = nil
+                            focusedChannelId = currentChannel.id
+                        }
+                    },
+                    onSwipeUp: {
+                        if showChannelDrawer {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                showChannelDrawer = false
+                            }
+                            showControls()
+                        }
+                    },
+                    onPiPStatusChanged: { isActive in
+                        isNativePiPActive = isActive
+                    },
+                    onRequestPiP: $onRequestPiP
+                )
+                .ignoresSafeArea()
                 
-                // Invisible background interaction button active when controls are hidden
+                // Invisible background interaction button active when controls and drawer are hidden
                 Button(action: {
                     showControls()
                 }) {
-                    Color.clear
+                    Rectangle()
+                        .fill(Color.black.opacity(0.001))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TVClearButtonStyle())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .focused($focusedTarget, equals: .background)
-                .onMoveCommand { _ in
-                    showControls()
+                .onMoveCommand { direction in
+                    if direction == .down {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            showChannelDrawer = true
+                        }
+                        controlsVisible = false
+                        hideControlsTask?.cancel()
+                        focusedTarget = nil
+                        focusedChannelId = currentChannel.id
+                    } else {
+                        showControls()
+                    }
                 }
-                .opacity(controlsVisible || showSettingsPanel || showChannelPicker ? 0 : 1)
-                .allowsHitTesting(!controlsVisible && !showSettingsPanel && !showChannelPicker)
+                .opacity(controlsVisible || showSettingsPanel || showChannelPicker || showChannelDrawer ? 0 : 1)
+                .allowsHitTesting(!controlsVisible && !showSettingsPanel && !showChannelPicker && !showChannelDrawer)
                 
-                if isBuffering && errorMessage == nil {
-                    ProgressView()
-                        .scaleEffect(2.0)
-                        .tint(.white)
+                // Buffer Image Overlay (Program artwork / channel fallback)
+                bufferImageOverlay
+                    .zIndex(1)
+                    .allowsHitTesting(false)
+                    .opacity((!hasRenderedVideo || isBuffering) && errorMessage == nil ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.35), value: hasRenderedVideo)
+                    .animation(.easeInOut(duration: 0.2), value: isBuffering)
+                
+                // Spinner & Channel Title while buffering or preparing playback
+                if (!hasRenderedVideo || isBuffering) && errorMessage == nil {
+                    VStack(spacing: 20) {
+                        ProgressView()
+                            .scaleEffect(2.2)
+                            .tint(.white)
+                        
+                    }
+                    .zIndex(2)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
                 
                 overlayControls
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
+                    .zIndex(3)
+                    .opacity(controlsVisible && !showChannelDrawer ? 1 : 0)
+                    .allowsHitTesting(controlsVisible && !showChannelDrawer)
                     .animation(.easeInOut(duration: 0.25), value: controlsVisible)
+                
+                if showChannelDrawer {
+                    channelSwitchDrawer
+                        .zIndex(4)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 
                 if showSettingsPanel {
                     settingsPanel
+                        .zIndex(5)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             } else if let error = errorMessage {
@@ -174,6 +391,27 @@ struct TVDragonetPlayerView: View {
                 loadingStateView
             }
         }
+        .onTapGesture {
+            if !controlsVisible && !showChannelDrawer {
+                showControls()
+            }
+        }
+        .onMoveCommand { direction in
+            if !showChannelDrawer {
+                if direction == .down {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showChannelDrawer = true
+                    }
+                    controlsVisible = false
+                    hideControlsTask?.cancel()
+                    focusedTarget = nil
+                    focusedChannelId = currentChannel.id
+                } else if !controlsVisible {
+                    showControls()
+                }
+            }
+        }
+        .defaultFocus($focusedTarget, .playPause)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .onExitCommand {
@@ -182,10 +420,12 @@ struct TVDragonetPlayerView: View {
         .onPlayPauseCommand {
             isPlaying.toggle()
             isPlaying ? player?.play() : player?.pause()
-            showControls()
+            if !showChannelDrawer {
+                showControls()
+            }
         }
         .onChange(of: focusedTarget) { _, newTarget in
-            if controlsVisible && newTarget != nil && newTarget != .background {
+            if controlsVisible && newTarget != nil && newTarget != .background && !showChannelDrawer {
                 resetHideTimer()
             }
         }
@@ -197,30 +437,62 @@ struct TVDragonetPlayerView: View {
                 focusedTarget = .background
             }
         }
-        .task { await setupPlayer() }
+        .task {
+            await fetchChannelsAndPrograms()
+            await setupPlayer()
+            
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                await fetchAiringPrograms()
+            }
+        }
+        .onChange(of: customPlayer) { _, newPlayer in
+            if let newPlayer = newPlayer, self.player !== newPlayer {
+                self.player = newPlayer
+                self.hasRenderedVideo = false
+                self.isBuffering = true
+                self.streamStartAbsoluteDate = Date()
+                self.isAtLiveEdge = true
+                self.lastPlaybackTime = .invalid
+                self.attachTimeObserver()
+                self.loadMediaSelectionOptions()
+            }
+        }
         .onChange(of: currentChannel.id) { oldId, newId in
             if oldId != newId {
                 detachTimeObserver()
                 player?.pause()
                 appState.stopEPGPolling()
                 Task {
-                    await appState.reportPlaybackStopped(itemId: oldId, positionTicks: 0)
+                    appState.reportPlaybackStopped(itemId: oldId, positionTicks: 0)
                     await MainActor.run {
                         self.player = nil
                         self.errorMessage = nil
                         self.isBuffering = true
+                        self.hasRenderedVideo = false
+                        self.isAtLiveEdge = true
+                        self.lastPlaybackTime = .invalid
                         self.showSettingsPanel = false
                     }
+                    await fetchAiringPrograms()
                     await setupPlayer()
                 }
             }
         }
+        .onChange(of: appState.currentProgramId) { _, _ in
+            Task {
+                await fetchAiringPrograms()
+            }
+        }
         .onDisappear {
+            if isNativePiPActive {
+                return
+            }
             detachTimeObserver()
             if onMinimize == nil {
                 player?.pause()
                 appState.stopEPGPolling()
-                Task { await appState.reportPlaybackStopped(itemId: currentChannel.id, positionTicks: 0) }
+                Task { appState.reportPlaybackStopped(itemId: currentChannel.id, positionTicks: 0) }
             }
         }
         .onReceive(playbackMonitorTimer) { _ in
@@ -235,17 +507,36 @@ struct TVDragonetPlayerView: View {
                 Task {
                     player.pause()
                     self.isBuffering = true
+                    self.hasRenderedVideo = false
                     await setupPlayer()
                 }
             }
         }
+        .onChange(of: showMultiView) { _, isShowing in
+            if isShowing {
+                player?.pause()
+            } else {
+                if isPlaying {
+                    player?.play()
+                }
+            }
+        }
         .fullScreenCover(isPresented: $showMultiView) {
-            TVMultiViewPlayerView(channel: currentChannel)
-                .environmentObject(appState)
+            TVMultiViewPlayerView(
+                channel: currentChannel,
+                program: channelPrograms[currentChannel.id],
+                availableChannels: channels,
+                channelPrograms: channelPrograms,
+                onSelectStreamToKeep: { selectedChannel in
+                    self.currentChannel = selectedChannel
+                    self.onChannelChanged?(selectedChannel)
+                }
+            )
+            .environmentObject(appState)
         }
         .sheet(isPresented: $showChannelPicker) {
             TVLiveChannelPickerView(appState: appState) { selectedChannel in
-                self.currentChannel = selectedChannel
+                self.switchChannel(to: selectedChannel)
                 self.showControls()
             }
         }
@@ -260,6 +551,13 @@ struct TVDragonetPlayerView: View {
     }
     
     private func handleBackExit() {
+        if showChannelDrawer {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                showChannelDrawer = false
+            }
+            showControls()
+            return
+        }
         if showSettingsPanel {
             withAnimation(.spring()) { showSettingsPanel = false }
             showControls()
@@ -286,15 +584,41 @@ struct TVDragonetPlayerView: View {
         }
     }
     
+    private func switchChannel(to channel: JFChannel) {
+        guard channel.id != currentChannel.id else {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                showChannelDrawer = false
+            }
+            return
+        }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            showChannelDrawer = false
+        }
+        self.currentChannel = channel
+        self.onChannelChanged?(channel)
+    }
+    
     private func setupPlayer() async {
+        appState.reportPlaybackStart(itemId: currentChannel.id)
+        appState.startEPGPolling(for: currentChannel.id)
+        
         guard player == nil else {
             attachTimeObserver()
             loadMediaSelectionOptions()
             return
         }
         
-        await appState.reportPlaybackStart(itemId: currentChannel.id)
-        appState.startEPGPolling(for: currentChannel.id)
+        // If parent coordinator manages player creation, wait for customPlayer
+        if onMinimize != nil && customPlayer == nil {
+            return
+        }
+        
+        await MainActor.run {
+            self.hasRenderedVideo = false
+            self.isBuffering = true
+            self.isAtLiveEdge = true
+            self.streamStartAbsoluteDate = Date()
+        }
         
         let resolved = await JFOpenLiveStreamService.resolveStreamURLWithSession(
             appState: appState,
@@ -314,9 +638,11 @@ struct TVDragonetPlayerView: View {
             let newPlayer = AVPlayer(url: url)
             self.player = newPlayer
             self.streamStartAbsoluteDate = Date()
+            self.isAtLiveEdge = true
+            self.hasRenderedVideo = false
+            self.isBuffering = true
             newPlayer.play()
             self.isPlaying = true
-            self.isBuffering = false
             self.attachTimeObserver()
             self.loadMediaSelectionOptions()
             self.resetHideTimer()
@@ -324,14 +650,56 @@ struct TVDragonetPlayerView: View {
     }
     
     private func attachTimeObserver() {
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        detachTimeObserver()
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserverToken = player?.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak player] time in
-            guard !self.isScrubbing else { return }
+            guard let player = player else { return }
             let sec = time.seconds.isFinite ? time.seconds : 0
+            
+            // Track when the first frame of video begins rendering
+            if sec > 0 && time != self.lastPlaybackTime {
+                if !self.hasRenderedVideo {
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        self.hasRenderedVideo = true
+                    }
+                }
+                if self.isBuffering {
+                    withAnimation {
+                        self.isBuffering = false
+                    }
+                }
+            }
+            self.lastPlaybackTime = time
+            
+            guard !self.isScrubbing else { return }
             self.currentSeconds = sec
             
-            if let item = player?.currentItem, item.duration.isNumeric {
+            if let item = player.currentItem, item.duration.isNumeric {
                 self.durationSeconds = item.duration.seconds
+            }
+            
+            self.checkLiveEdge()
+        }
+    }
+    
+    private func checkLiveEdge() {
+        guard let item = player?.currentItem else { return }
+        if let last = item.seekableTimeRanges.last?.timeRangeValue {
+            let seekableEnd = last.end.seconds
+            let current = item.currentTime().seconds
+            if current.isFinite && seekableEnd.isFinite {
+                let lag = seekableEnd - current
+                if !isScrubbing {
+                    if lag <= 10 {
+                        if !isAtLiveEdge {
+                            withAnimation { isAtLiveEdge = true }
+                        }
+                    } else if lag > 15 {
+                        if isAtLiveEdge {
+                            withAnimation { isAtLiveEdge = false }
+                        }
+                    }
+                }
             }
         }
     }
@@ -379,7 +747,7 @@ struct TVDragonetPlayerView: View {
     
     private func resetHideTimer() {
         hideControlsTask?.cancel()
-        guard !showSettingsPanel && !showChannelPicker else { return }
+        guard !showSettingsPanel && !showChannelPicker && !showChannelDrawer else { return }
         hideControlsTask = Task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             if !Task.isCancelled {
@@ -400,99 +768,35 @@ struct TVDragonetPlayerView: View {
                 HStack {
                     Label("Live Stream Settings", systemImage: "slider.horizontal.3")
                         .font(.title2.bold())
-                        .foregroundColor(.white)
                     Spacer()
                     Button(action: {
-                        withAnimation(.spring()) { showSettingsPanel = false }
+                        withAnimation(.spring()) {
+                            showSettingsPanel = false
+                        }
                         showControls()
                     }) {
                         Image(systemName: "xmark")
+                            .font(.system(size: 20, weight: .bold))
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.card)
                 }
                 
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 40) {
-                        // Audio Section
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Audio Tracks")
-                                .font(.headline)
-                                .foregroundColor(.white.opacity(0.6))
-                                .padding(.leading, 20)
-                            
-                            if audibleOptions.isEmpty {
-                                Text("Default System Audio")
-                                    .font(.body)
-                                    .foregroundColor(.gray)
-                                    .padding(.leading, 20)
-                            } else {
-                                VStack(spacing: 8) {
-                                    ForEach(audibleOptions, id: \.self) { option in
-                                        let isSelected = selectedAudibleOption == option
-                                        Button(action: {
-                                            if let g = audibleGroup {
-                                                player?.currentItem?.select(option, in: g)
-                                                selectedAudibleOption = option
-                                                resetHideTimer()
-                                            }
-                                        }) {
-                                            HStack {
-                                                Text(option.displayName)
-                                                    .foregroundColor(.white)
-                                                Spacer()
-                                                if isSelected {
-                                                    Image(systemName: "checkmark")
-                                                        .foregroundColor(.blue)
-                                                        .bold()
-                                                }
-                                            }
-                                            .padding(.horizontal, 20)
-                                            .frame(height: 50)
-                                        }
-                                        .buttonStyle(.card)
-                                    }
-                                }
-                            }
-                        }
-                        
-                        // Subtitles Section
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Captions / Subtitles")
-                                .font(.headline)
-                                .foregroundColor(.white.opacity(0.6))
-                                .padding(.leading, 20)
-                            
-                            VStack(spacing: 8) {
-                                let isOffSelected = selectedLegibleOption == nil
-                                Button(action: {
-                                    if let g = legibleGroup {
-                                        player?.currentItem?.select(nil, in: g)
-                                        selectedLegibleOption = nil
-                                        resetHideTimer()
-                                    }
-                                }) {
-                                    HStack {
-                                        Text("Off")
-                                            .foregroundColor(.white)
-                                        Spacer()
-                                        if isOffSelected {
-                                            Image(systemName: "checkmark")
-                                                .foregroundColor(.blue)
-                                                .bold()
-                                        }
-                                    }
-                                    .padding(.horizontal, 20)
-                                    .frame(height: 50)
-                                }
-                                .buttonStyle(.card)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        // Audio Selection
+                        if !audibleOptions.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("Audio Track")
+                                    .font(.headline)
+                                    .foregroundColor(.white.opacity(0.8))
                                 
-                                ForEach(legibleOptions, id: \.self) { option in
-                                    let isSelected = selectedLegibleOption == option
+                                ForEach(audibleOptions, id: \.self) { option in
+                                    let isSelected = selectedAudibleOption == option
                                     Button(action: {
-                                        if let g = legibleGroup {
+                                        if let g = audibleGroup {
                                             player?.currentItem?.select(option, in: g)
-                                            selectedLegibleOption = option
+                                            selectedAudibleOption = option
                                             resetHideTimer()
                                         }
                                     }) {
@@ -513,17 +817,72 @@ struct TVDragonetPlayerView: View {
                                 }
                             }
                         }
+                        
+                        // Subtitles Selection
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Subtitles")
+                                .font(.headline)
+                                .foregroundColor(.white.opacity(0.8))
+                            
+                            let isOffSelected = selectedLegibleOption == nil
+                            Button(action: {
+                                if let g = legibleGroup {
+                                    player?.currentItem?.select(nil, in: g)
+                                    selectedLegibleOption = nil
+                                    resetHideTimer()
+                                }
+                            }) {
+                                HStack {
+                                    Text("Off")
+                                        .foregroundColor(.white)
+                                    Spacer()
+                                    if isOffSelected {
+                                        Image(systemName: "checkmark")
+                                            .foregroundColor(.blue)
+                                            .bold()
+                                    }
+                                }
+                                .padding(.horizontal, 20)
+                                .frame(height: 50)
+                            }
+                            .buttonStyle(.card)
+                            
+                            ForEach(legibleOptions, id: \.self) { option in
+                                let isSelected = selectedLegibleOption == option
+                                Button(action: {
+                                    if let g = legibleGroup {
+                                        player?.currentItem?.select(option, in: g)
+                                        selectedLegibleOption = option
+                                        resetHideTimer()
+                                    }
+                                }) {
+                                    HStack {
+                                        Text(option.displayName)
+                                            .foregroundColor(.white)
+                                        Spacer()
+                                        if isSelected {
+                                            Image(systemName: "checkmark")
+                                                .foregroundColor(.blue)
+                                                .bold()
+                                    }
+                                }
+                                .padding(.horizontal, 20)
+                                .frame(height: 50)
+                            }
+                            .buttonStyle(.card)
+                        }
                     }
-                    .padding(.trailing, 10)
                 }
+                .padding(.trailing, 10)
             }
-            .padding(50)
-            .frame(width: 620)
-            .background(Color.black.opacity(0.95))
-            .shadow(color: .black.opacity(0.5), radius: 20)
         }
-        .ignoresSafeArea()
+        .padding(50)
+        .frame(width: 620)
+        .background(Color.black.opacity(0.95))
+        .shadow(color: .black.opacity(0.5), radius: 20)
     }
+    .ignoresSafeArea()
+}
     
     private var overlayControls: some View {
         VStack(spacing: 0) {
@@ -587,10 +946,17 @@ struct TVDragonetPlayerView: View {
                     .buttonStyle(.card)
                     .focused($focusedTarget, equals: .captions)
                     
+                    // Quick Switch drawer toggle (matching iOS channel button function)
                     Button(action: {
-                        showChannelPicker = true
-                        controlsVisible = false
-                        focusedTarget = nil
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            showChannelDrawer.toggle()
+                        }
+                        if showChannelDrawer {
+                            controlsVisible = false
+                            hideControlsTask?.cancel()
+                            focusedTarget = nil
+                            focusedChannelId = currentChannel.id
+                        }
                     }) {
                         Label("Channels", systemImage: "list.bullet")
                             .font(.callout.bold())
@@ -612,6 +978,19 @@ struct TVDragonetPlayerView: View {
                     }
                     .buttonStyle(.card)
                     .focused($focusedTarget, equals: .multiView)
+                    
+                    if AVPictureInPictureController.isPictureInPictureSupported() {
+                        Button(action: {
+                            onRequestPiP = true
+                            resetHideTimer()
+                        }) {
+                            Image(systemName: "pip.enter")
+                                .font(.system(size: 24))
+                                .frame(width: 54, height: 54)
+                        }
+                        .buttonStyle(.card)
+                        .focused($focusedTarget, equals: .pip)
+                    }
                 }
                 
                 scrubberSection
@@ -621,6 +1000,193 @@ struct TVDragonetPlayerView: View {
             .padding(.bottom, 50)
             .background(LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom))
         }
+        .ignoresSafeArea()
+    }
+    
+    // MARK: - Quick Switch Drawer (Matching iOS DragonetPlayerView)
+    
+    private var channelSwitchDrawer: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "rectangle.stack.badge.play")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundColor(.accentColor)
+                        
+                        Text("Quick Switch")
+                            .font(.headline.weight(.bold))
+                            .foregroundColor(.white)
+                    }
+                    
+                    Spacer()
+                    
+                    HStack(spacing: 16) {
+                        Button(action: {
+                            showChannelDrawer = false
+                            showChannelPicker = true
+                        }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "list.bullet")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("All Channels")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundColor(.white.opacity(0.8))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                        }
+                        .buttonStyle(TVClearButtonStyle())
+
+                        Button(action: {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                showChannelDrawer = false
+                            }
+                            showControls()
+                        }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                Text("Close")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundColor(.white.opacity(0.8))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                        }
+                        .buttonStyle(TVClearButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 36)
+                .padding(.top, 18)
+                
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 24) {
+                            ForEach(channels) { ch in
+                                let isCurrent = ch.id == currentChannel.id
+                                let prog = channelPrograms[ch.id]
+                                let targetImageId = prog?.id ?? ch.id
+                                let isRecording = (prog?.timerId != nil || prog?.seriesTimerId != nil)
+                                let server = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
+                                let token = !appState.accessToken.isEmpty ? appState.accessToken : appState.apiKey
+                                let imageURLString = "\(server)/Items/\(targetImageId)/Images/Primary?api_key=\(token)&maxWidth=600&quality=80"
+                                let imageURL = URL(string: imageURLString)
+                                
+                                Button(action: {
+                                    switchChannel(to: ch)
+                                }) {
+                                    ZStack {
+                                        CachedAsyncImage(url: imageURL) { phase in
+                                            switch phase {
+                                            case .success(let img):
+                                                img
+                                                    .resizable()
+                                                    .aspectRatio(contentMode: .fill)
+                                            default:
+                                                Color.white.opacity(0.08)
+                                            }
+                                        }
+                                        .frame(width: 260, height: 146)
+                                        .clipped()
+                                        
+                                        LinearGradient(
+                                            colors: [.clear, Color.black.opacity(0.85)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                        
+                                        VStack {
+                                            Spacer()
+                                            HStack(spacing: 8) {
+                                                ChannelImageView(
+                                                    baseUrl: appState.serverURL,
+                                                    apiKey: token,
+                                                    channelId: ch.id
+                                                )
+                                                .frame(width: 34, height: 34)
+                                                .shadow(color: .black.opacity(0.9), radius: 3)
+                                                
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    if let progName = prog?.name {
+                                                        Text(progName)
+                                                            .font(.system(size: 13, weight: .bold))
+                                                            .foregroundColor(.white)
+                                                            .lineLimit(1)
+                                                            .truncationMode(.tail)
+                                                    }
+                                                    
+                                                    HStack(spacing: 4) {
+                                                        if let number = ch.number, !number.isEmpty {
+                                                            Text(number)
+                                                                .font(.system(size: 11, weight: .semibold))
+                                                                .foregroundColor(.white.opacity(0.7))
+                                                        }
+                                                        Text(ch.name)
+                                                            .font(.system(size: 11, weight: .medium))
+                                                            .foregroundColor(.white.opacity(0.85))
+                                                            .lineLimit(1)
+                                                            .truncationMode(.tail)
+                                                    }
+                                                }
+                                                .frame(maxWidth: 160, alignment: .leading)
+                                                
+                                                Spacer()
+                                                
+                                                if isRecording {
+                                                    Image(systemName: "record.circle")
+                                                        .font(.system(size: 15))
+                                                        .foregroundStyle(.red)
+                                                        .shadow(color: .black.opacity(0.8), radius: 3)
+                                                }
+                                            }
+                                            .padding(8)
+                                        }
+                                    }
+                                    .frame(width: 260, height: 146)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                }
+                                .buttonStyle(TVQuickSwitchButtonStyle(isCurrent: isCurrent))
+                                .focused($focusedChannelId, equals: ch.id)
+                                .id(ch.id)
+                            }
+                        }
+                        .padding(.horizontal, 36)
+                        .padding(.vertical, 16)
+                    }
+                    .frame(height: 195)
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            proxy.scrollTo(currentChannel.id, anchor: .center)
+                        }
+                    }
+                    .onChange(of: showChannelDrawer) { _, isShown in
+                        if isShown {
+                            focusedChannelId = currentChannel.id
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                proxy.scrollTo(currentChannel.id, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, 20)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Color.black.opacity(0.88))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 1.2)
+                    )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .padding(.horizontal, 48)
+            .padding(.bottom, 36)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .ignoresSafeArea()
     }
     
@@ -672,19 +1238,41 @@ struct TVDragonetPlayerView: View {
                 
                 Spacer()
                 
-                // Current User Time / Status
-                HStack(spacing: 6) {
+                // Current User Time & LIVE / PAST Status Badge
+                HStack(spacing: 8) {
                     Text(formattedClockTime(currentAbsoluteDate))
                         .font(.caption.bold())
                         .foregroundColor(.white)
                     
-                    let isLiveEdge = abs(currentAbsoluteDate.timeIntervalSince(Date())) < 5
-                    Text(isLiveEdge ? "LIVE" : "PAST")
-                        .font(.caption2.bold())
-                        .foregroundColor(.white)
+                    if isAtLiveEdge {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(Color.red)
+                                .frame(width: 8, height: 8)
+                            Text("LIVE")
+                                .font(.caption2.bold())
+                                .foregroundColor(.white)
+                        }
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(isLiveEdge ? Color.red : Color.gray))
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.red))
+                    } else {
+                        Button(action: {
+                            goToLive()
+                        }) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "backward.end.alt.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                Text("PAST • GO LIVE")
+                                    .font(.caption2.bold())
+                                    .foregroundColor(.white)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.gray))
+                        }
+                        .buttonStyle(TVClearButtonStyle())
+                    }
                 }
                 
                 Spacer()
@@ -698,14 +1286,27 @@ struct TVDragonetPlayerView: View {
     }
     
     private func handleScrub(direction: MoveCommandDirection) {
+        guard let item = player?.currentItem else { return }
+        
+        let seekableStart: Double
+        let seekableEnd: Double
+        if let last = item.seekableTimeRanges.last?.timeRangeValue {
+            seekableStart = last.start.seconds
+            seekableEnd = last.end.seconds
+        } else {
+            seekableStart = 0
+            seekableEnd = durationSeconds > 0 ? durationSeconds : max(0, Date().timeIntervalSince(streamStartAbsoluteDate))
+        }
+        
+        guard seekableEnd > seekableStart else { return }
+        
         let step: Double = 15
-        let base = scrubPreviewSeconds ?? currentSeconds
-        let maxSeekable = durationSeconds > 0 ? durationSeconds : max(0, Date().timeIntervalSince(streamStartAbsoluteDate))
+        let base = scrubPreviewSeconds ?? (item.currentTime().seconds.isFinite ? item.currentTime().seconds : currentSeconds)
         
         let newValue: Double
         switch direction {
-        case .left: newValue = max(0, base - step)
-        case .right: newValue = min(maxSeekable, base + step)
+        case .left: newValue = max(seekableStart, base - step)
+        case .right: newValue = min(seekableEnd, base + step)
         default: return
         }
 
@@ -713,19 +1314,44 @@ struct TVDragonetPlayerView: View {
         scrubPreviewSeconds = newValue
         resetHideTimer()
 
+        // Mark as PAST if user scrubs back more than 10 seconds behind live edge
+        if seekableEnd - newValue > 10 {
+            isAtLiveEdge = false
+        } else {
+            isAtLiveEdge = true
+        }
+
         scrubCommitTask?.cancel()
         scrubCommitTask = Task {
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled, let player = player else { return }
             let target = CMTime(seconds: newValue, preferredTimescale: 600)
             player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
                 Task { @MainActor in
-                    currentSeconds = newValue
-                    scrubPreviewSeconds = nil
-                    isScrubbing = false
+                    self.currentSeconds = newValue
+                    self.scrubPreviewSeconds = nil
+                    self.isScrubbing = false
+                    self.checkLiveEdge()
                 }
             }
         }
+    }
+
+    private func goToLive() {
+        withAnimation {
+            isAtLiveEdge = true
+            scrubPreviewSeconds = nil
+            isScrubbing = false
+        }
+        if let item = player?.currentItem, let last = item.seekableTimeRanges.last?.timeRangeValue {
+            let liveTarget = last.end
+            player?.seek(to: liveTarget, toleranceBefore: .zero, toleranceAfter: .zero)
+        } else if let player = player {
+            let maxSeekable = durationSeconds > 0 ? durationSeconds : max(0, Date().timeIntervalSince(streamStartAbsoluteDate))
+            let target = CMTime(seconds: maxSeekable, preferredTimescale: 600)
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        resetHideTimer()
     }
     
     private func formattedClockTime(_ date: Date) -> String {
@@ -734,6 +1360,176 @@ struct TVDragonetPlayerView: View {
         return formatter.string(from: date)
     }
     
+    private var bufferImageOverlay: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            
+            let effectiveProg = channelPrograms[currentChannel.id]
+            let targetId = effectiveProg?.id ?? appState.currentProgramId ?? currentChannel.id
+            let server = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
+            let token = !appState.accessToken.isEmpty ? appState.accessToken : appState.apiKey
+            
+            if !server.isEmpty {
+                let cachedThumbnailURL = "\(server)/Items/\(targetId)/Images/Primary?api_key=\(token)&maxWidth=500&quality=80"
+                let highResBackdropURL = "\(server)/Items/\(targetId)/Images/Primary?api_key=\(token)&maxWidth=1920&quality=85"
+                
+                ZStack {
+                    // Full Screen Buffer Backdrop
+                    CachedAsyncImage(url: URL(string: highResBackdropURL)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                                .overlay(Color.black.opacity(0.4))
+                        default:
+                            CachedAsyncImage(url: URL(string: cachedThumbnailURL)) { thumbPhase in
+                                switch thumbPhase {
+                                case .success(let thumbImage):
+                                    thumbImage
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .clipped()
+                                        .overlay(Color.black.opacity(0.4))
+                                default:
+                                    EmptyView()
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea()
+                    
+                    // Centered Program Image if available, otherwise Channel Logo
+                    if let progId = effectiveProg?.id ?? appState.currentProgramId {
+                        let progImgURL = "\(server)/Items/\(progId)/Images/Primary?api_key=\(token)&maxWidth=800&quality=90"
+                        CachedAsyncImage(url: URL(string: progImgURL)) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .cornerRadius(16)
+                                    .shadow(color: .black.opacity(0.9), radius: 24, x: 0, y: 10)
+                            default:
+                                ChannelImageView(
+                                    baseUrl: appState.serverURL,
+                                    apiKey: token,
+                                    channelId: currentChannel.id
+                                )
+                                .frame(maxWidth: 220, maxHeight: 220)
+                                .aspectRatio(contentMode: .fit)
+                                .shadow(color: .black.opacity(0.9), radius: 20)
+                            }
+                        }
+                    } else {
+                        ChannelImageView(
+                            baseUrl: appState.serverURL,
+                            apiKey: token,
+                            channelId: currentChannel.id
+                        )
+                        .frame(maxWidth: 220, maxHeight: 220)
+                        .aspectRatio(contentMode: .fit)
+                        .shadow(color: .black.opacity(0.9), radius: 20)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+            }
+        }
+    }
+
+    private func fetchChannelsAndPrograms() async {
+        if channels.isEmpty {
+            await fetchChannels()
+        }
+        await fetchAiringPrograms()
+    }
+
+    private func fetchChannels() async {
+        guard !appState.serverURL.isEmpty else { return }
+        let server = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
+        let token = !appState.accessToken.isEmpty ? appState.accessToken : appState.apiKey
+        
+        var comps = URLComponents(string: "\(server)/LiveTv/Channels")
+        comps?.queryItems = [
+            URLQueryItem(name: "Limit", value: "500"),
+            URLQueryItem(name: "StartIndex", value: "0"),
+            URLQueryItem(name: "EnableImages", value: "true"),
+            URLQueryItem(name: "EnableUserData", value: "true")
+        ]
+        if !appState.userID.isEmpty {
+            comps?.queryItems?.append(URLQueryItem(name: "UserId", value: appState.userID))
+        }
+        guard let url = comps?.url else { return }
+        
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        if !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
+            req.setValue(appState.getAuthorizationHeader(), forHTTPHeaderField: "Authorization")
+        }
+        
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return }
+            var list: [JFChannel] = []
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let items = obj["Items"] as? [[String: Any]] {
+                for item in items {
+                    if let ch = JFChannel(json: item) { list.append(ch) }
+                }
+            }
+            if !list.isEmpty {
+                await MainActor.run {
+                    self.channels = list.sorted()
+                }
+            }
+        } catch {
+            print("Failed to fetch channels in TVDragonetPlayerView: \(error)")
+        }
+    }
+
+    private func fetchAiringPrograms() async {
+        guard !appState.serverURL.isEmpty else { return }
+        let server = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
+        let token = !appState.accessToken.isEmpty ? appState.accessToken : appState.apiKey
+        
+        var comps = URLComponents(string: "\(server)/LiveTv/Programs")
+        comps?.queryItems = [
+            URLQueryItem(name: "IsAiring", value: "true"),
+            URLQueryItem(name: "Limit", value: "500"),
+            URLQueryItem(name: "fields", value: "Overview,OfficialRating,Genres,SeriesName,EpisodeTitle,RunTimeTicks,ParentIndexNumber,IndexNumber,ChannelId,ProgramId,TimerId,SeriesTimerId,PrimaryImageAspectRatio")
+        ]
+        if !appState.userID.isEmpty {
+            comps?.queryItems?.append(URLQueryItem(name: "userId", value: appState.userID))
+        }
+        guard let url = comps?.url else { return }
+        var req = URLRequest(url: url)
+        if !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
+            req.setValue(appState.getAuthorizationHeader(), forHTTPHeaderField: "Authorization")
+        }
+        
+        if let (data, resp) = try? await URLSession.shared.data(for: req),
+           let http = resp as? HTTPURLResponse, http.statusCode == 200,
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let items = (root["Items"] ?? root["items"]) as? [[String: Any]] {
+            var progMap: [String: JFProgram] = [:]
+            for dict in items {
+                if let p = JFProgram(json: dict), let cid = p.channelId {
+                    progMap[cid] = p
+                }
+            }
+            await MainActor.run {
+                self.channelPrograms = progMap
+            }
+        }
+    }
+
     private func errorStateView(_ error: String) -> some View {
         VStack(spacing: 24) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 64)).foregroundColor(.red)
@@ -743,11 +1539,55 @@ struct TVDragonetPlayerView: View {
     }
     
     private var loadingStateView: some View {
-        VStack(spacing: 24) {
-            ProgressView().scaleEffect(1.5)
-            Text("Loading \(currentChannel.name)...").font(.title3).foregroundColor(.gray)
+        ZStack {
+            bufferImageOverlay
+                .allowsHitTesting(false)
+            
+            VStack(spacing: 24) {
+                ProgressView().scaleEffect(2.2).tint(.white)
+            }
         }
     }
+}
+
+// MARK: - TV Quick Switch Button Style
+
+struct TVQuickSwitchButtonStyle: ButtonStyle {
+    let isCurrent: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        TVQuickSwitchButtonBody(configuration: configuration, isCurrent: isCurrent)
+    }
+
+    private struct TVQuickSwitchButtonBody: View {
+        let configuration: Configuration
+        let isCurrent: Bool
+        @Environment(\.isFocused) private var isFocused
+
+        var body: some View {
+            configuration.label
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            isFocused ? Color.white : (isCurrent ? Color.accentColor : Color.white.opacity(0.2)),
+                            lineWidth: isFocused ? 4 : (isCurrent ? 2.5 : 1)
+                        )
+                )
+                .scaleEffect(isFocused ? 1.08 : (configuration.isPressed ? 0.96 : 1.0))
+                .shadow(
+                    color: isFocused ? Color.white.opacity(0.4) : (isCurrent ? Color.accentColor.opacity(0.35) : Color.black.opacity(0.3)),
+                    radius: isFocused ? 14 : 6,
+                    x: 0,
+                    y: isFocused ? 6 : 2
+                )
+                .animation(.spring(response: 0.25, dampingFraction: 0.75), value: isFocused)
+        }
+    }
+}
+
+struct JFItemsResponse: Decodable {
+    let Items: [JFItemDto]
 }
 
 struct TVLiveChannelPickerView: View {
@@ -760,7 +1600,7 @@ struct TVLiveChannelPickerView: View {
     
     var body: some View {
         NavigationStack {
-            ZStack {
+            Group {
                 if isLoading {
                     ProgressView().scaleEffect(1.5)
                 } else {
@@ -799,297 +1639,239 @@ struct TVLiveChannelPickerView: View {
     }
 }
 
+
+/// A button style that does not render the tvOS system focus platter or background.
+struct TVClearButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
+// MARK: - MultiView State & ViewModel (Matching iOS DragonetMultiViewModel)
+
 @MainActor
 class TVMultiViewModel: ObservableObject {
     struct StreamItem: Identifiable {
         let id = UUID()
         let player: AVPlayer
-        let channel: JFChannel?
-        let libraryItem: JFItemDto?
+        let channel: JFChannel
+        let program: JFProgram?
+    }
+    
+    @Published var activeStreams: [StreamItem] = []
+    @Published var activeAudioIndex: Int = 0
+    @Published var isBufferingMap: [UUID: Bool] = [:]
+    
+    private var streamEndTokens: [UUID: Any] = [:]
+    private var itemObservers: [UUID: NSKeyValueObservation] = [:]
+    
+    func cleanup() {
+        for item in activeStreams {
+            item.player.pause()
+            item.player.replaceCurrentItem(with: nil)
+        }
+        activeStreams.removeAll()
+        itemObservers.removeAll()
+        streamEndTokens.removeAll()
+    }
+    
+    func addStream(channel: JFChannel, program: JFProgram?, appState: AppState) async {
+        guard activeStreams.count < 4 else { return }
         
-        var title: String { channel?.name ?? libraryItem?.Name ?? "Stream" }
-        var itemId: String { channel?.id ?? libraryItem?.Id ?? "" }
-    }
-
-    @Published var streams: [StreamItem] = []
-    @Published var activeAudioId: UUID?
-    @Published var isShowingPicker = false
-    
-    init() {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
-    }
-    
-    func addChannel(_ channel: JFChannel, appState: AppState) async {
-        guard streams.count < 6 else { return }
-        let resolved = await JFOpenLiveStreamService.resolveStreamURLWithSession(appState: appState, channelId: channel.id, debug: true)
-        guard let urlStr = resolved.url, let url = URL(string: urlStr) else { return }
-        let item = StreamItem(player: AVPlayer(url: url), channel: channel, libraryItem: nil)
-        addStream(item)
-        Task { await appState.reportPlaybackStart(itemId: channel.id) }
-    }
-    
-    func addLibraryItem(_ libItem: JFItemDto, appState: AppState) async {
-        guard streams.count < 6 else { return }
-        let playbackResult = try? await JFPlaybackInfoService.fetchPlaybackInfoWithTranscodingUrl(
-            appState: appState, itemId: libItem.Id, isLiveTV: false
+        let resolved = await JFOpenLiveStreamService.resolveStreamURLWithSession(
+            appState: appState,
+            channelId: channel.id,
+            debug: true
         )
+        guard let urlString = resolved.url, let url = URL(string: urlString) else { return }
         
-        let base = appState.serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var finalUrlStr = "\(base)/Videos/\(libItem.Id)/stream?static=true"
+        let newPlayer = AVPlayer(url: url)
+        newPlayer.isMuted = (activeStreams.count != activeAudioIndex)
+        newPlayer.play()
         
-        if let result = playbackResult, let tUrl = result.1, !tUrl.isEmpty {
-            finalUrlStr = tUrl.hasPrefix("http") ? tUrl : base + (tUrl.hasPrefix("/") ? "" : "/") + tUrl
-        }
-        
-        if !finalUrlStr.contains("api_key") && !finalUrlStr.contains("ApiKey") {
-            finalUrlStr += (finalUrlStr.contains("?") ? "&" : "?") + "api_key=\(appState.accessToken)"
-        }
-        guard let url = URL(string: finalUrlStr) else { return }
-        
-        let headers = [
-            "X-Emby-Token": appState.accessToken,
-            "Authorization": "MediaBrowser Token=\"\(appState.accessToken)\""
-        ]
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let playerItem = AVPlayerItem(asset: asset)
-        
-        let item = StreamItem(player: AVPlayer(playerItem: playerItem), channel: nil, libraryItem: libItem)
-        addStream(item)
-        Task { await appState.reportPlaybackStart(itemId: libItem.Id) }
+        let item = StreamItem(player: newPlayer, channel: channel, program: program)
+        activeStreams.append(item)
     }
     
-    private func addStream(_ item: StreamItem) {
-        streams.append(item)
-        if streams.count == 1 { activeAudioId = item.id }
-        updateAudio()
-        item.player.play()
-    }
-    
-    func removeStream(_ id: UUID, appState: AppState) {
-        guard let index = streams.firstIndex(where: { $0.id == id }) else { return }
-        let removed = streams.remove(at: index)
+    func removeStream(at index: Int) {
+        guard activeStreams.indices.contains(index) else { return }
+        let removed = activeStreams.remove(at: index)
         removed.player.pause()
-        Task { await appState.reportPlaybackStopped(itemId: removed.itemId, positionTicks: 0) }
-        if activeAudioId == id { activeAudioId = streams.first?.id }
-        updateAudio()
-    }
-    
-    func updateAudio() {
-        for stream in streams { stream.player.isMuted = (stream.id != activeAudioId) }
-    }
-    
-    func cleanup(appState: AppState) {
-        for stream in streams {
-            stream.player.pause()
-            let iid = stream.itemId
-            Task { await appState.reportPlaybackStopped(itemId: iid, positionTicks: 0) }
+        removed.player.replaceCurrentItem(with: nil)
+        
+        if activeAudioIndex >= activeStreams.count {
+            activeAudioIndex = max(0, activeStreams.count - 1)
         }
-        streams.removeAll()
+        updateAudioRouting()
+    }
+    
+    func setAudioFocus(index: Int) {
+        guard activeStreams.indices.contains(index) else { return }
+        activeAudioIndex = index
+        updateAudioRouting()
+    }
+    
+    private func updateAudioRouting() {
+        for (i, stream) in activeStreams.enumerated() {
+            stream.player.isMuted = (i != activeAudioIndex)
+        }
     }
 }
 
 struct TVMultiViewPlayerView: View {
+    let channel: JFChannel
+    let program: JFProgram?
+    let availableChannels: [JFChannel]
+    let channelPrograms: [String: JFProgram]
+    let onSelectStreamToKeep: (JFChannel) -> Void
+    
     @EnvironmentObject var appState: AppState
-    @StateObject private var vm = TVMultiViewModel()
-    
-    var channel: JFChannel? = nil
-    var libraryItem: JFItemDto? = nil
-    
     @Environment(\.dismiss) private var dismiss
-    @State private var streamActionId: UUID?
+    @StateObject private var multiVM = TVMultiViewModel()
+    @State private var showChannelPickerSheet = false
     
-    var dynamicColumns: [GridItem] {
-        let count = vm.streams.count
-        if count <= 1 { return [GridItem(.flexible())] }
-        if count <= 2 { return Array(repeating: GridItem(.flexible(), spacing: 40), count: count) }
-        if count <= 4 { return Array(repeating: GridItem(.flexible(), spacing: 40), count: 2) }
-        return Array(repeating: GridItem(.flexible(), spacing: 40), count: 3)
-    }
-
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack {
             Color.black.ignoresSafeArea()
             
-            VStack {
-                if vm.streams.isEmpty {
-                    VStack(spacing: 20) {
-                        Image(systemName: "play.square.stack.fill").font(.system(size: 120)).foregroundColor(.white.opacity(0.8))
-                        Text("MultiView Setup Hub").font(.title2).foregroundColor(.white)
-                        Button("Select First Stream") { vm.isShowingPicker = true }.buttonStyle(.borderedProminent).padding(.top, 20)
+            if multiVM.activeStreams.isEmpty {
+                ProgressView().scaleEffect(2).tint(.white)
+            } else {
+                let count = multiVM.activeStreams.count
+                if count == 1 {
+                    streamTile(index: 0)
+                } else if count == 2 {
+                    HStack(spacing: 12) {
+                        streamTile(index: 0)
+                        streamTile(index: 1)
                     }
-                    .frame(maxHeight: .infinity)
+                    .padding(20)
+                } else if count == 3 {
+                    HStack(spacing: 12) {
+                        streamTile(index: 0)
+                        VStack(spacing: 12) {
+                            streamTile(index: 1)
+                            streamTile(index: 2)
+                        }
+                    }
+                    .padding(20)
                 } else {
-                    LazyVGrid(columns: dynamicColumns, spacing: 40) {
-                        ForEach(vm.streams) { stream in streamTile(for: stream) }
+                    VStack(spacing: 12) {
+                        HStack(spacing: 12) {
+                            streamTile(index: 0)
+                            streamTile(index: 1)
+                        }
+                        HStack(spacing: 12) {
+                            streamTile(index: 2)
+                            streamTile(index: 3)
+                        }
                     }
-                    .padding(.horizontal, 60)
-                    .padding(.top, 120)
-                    .padding(.bottom, 40)
+                    .padding(20)
                 }
             }
             
-            if !vm.streams.isEmpty {
-                HStack {
-                    Text("MultiView").font(.headline).foregroundColor(.white.opacity(0.5))
-                    Spacer()
-                    if vm.streams.count < 6 {
-                        Button { vm.isShowingPicker = true } label: { Label("Add Stream", systemImage: "plus.rectangle.on.rectangle") }
-                        .buttonStyle(.borderedProminent)
+            VStack {
+                HStack(spacing: 16) {
+                    if multiVM.activeStreams.count < 4 {
+                        Button(action: {
+                            showChannelPickerSheet = true
+                        }) {
+                            Label("Add Channel", systemImage: "plus")
+                                .font(.callout.bold())
+                                .padding(.horizontal, 14)
+                                .frame(height: 48)
+                        }
+                        .buttonStyle(.card)
                     }
-                }
-                .padding(.horizontal, 60)
-                .padding(.top, 40)
-            }
-        }
-        .toolbar(.hidden, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
-        .task {
-            if vm.streams.isEmpty {
-                if let c = channel {
-                    await vm.addChannel(c, appState: appState)
-                    vm.isShowingPicker = true
-                }
-                else if let l = libraryItem {
-                    await vm.addLibraryItem(l, appState: appState)
-                    vm.isShowingPicker = true
-                }
-                else { vm.isShowingPicker = true }
-            }
-        }
-        .onDisappear { vm.cleanup(appState: appState) }
-        .sheet(isPresented: $vm.isShowingPicker) { TVStreamPickerView(vm: vm, appState: appState) }
-        .confirmationDialog("Stream Options", isPresented: Binding(
-            get: { streamActionId != nil },
-            set: { if !$0 { streamActionId = nil } }
-        )) {
-            if let actionId = streamActionId {
-                Button("Remove", role: .destructive) {
-                    vm.removeStream(actionId, appState: appState)
-                    streamActionId = nil
-                    if vm.streams.isEmpty { dismiss() }
-                }
-                Button("Cancel", role: .cancel) { streamActionId = nil }
-            }
-        }
-    }
-    
-    @ViewBuilder private func streamTile(for stream: TVMultiViewModel.StreamItem) -> some View {
-        let isActiveAudio = vm.activeAudioId == stream.id
-        Button {
-            if isActiveAudio { streamActionId = stream.id } else { vm.activeAudioId = stream.id; vm.updateAudio() }
-        } label: {
-            ZStack(alignment: .bottomLeading) {
-                DragonetPlayerPlayer(player: stream.player, canBecomeFocused: false)
-                    .aspectRatio(16/9, contentMode: .fit)
-                    .background(Color.black)
                     
-                HStack {
-                    if isActiveAudio { Image(systemName: "speaker.wave.2.fill").foregroundColor(.white).padding(6).background(Circle().fill(Color.blue)) }
-                    Text(stream.title).font(.caption).bold().foregroundColor(.white).padding(.horizontal, 8).padding(.vertical, 4).background(Capsule().fill(Color.black.opacity(0.6)))
+                    Spacer()
+                    
+                    Button(action: {
+                        dismissMultiView()
+                    }) {
+                        Label("Done", systemImage: "xmark")
+                            .font(.callout.bold())
+                            .padding(.horizontal, 14)
+                            .frame(height: 48)
+                    }
+                    .buttonStyle(.card)
                 }
-                .padding(16)
+                .padding(.horizontal, 50)
+                .padding(.top, 40)
+                
+                Spacer()
             }
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(isActiveAudio ? Color.blue : Color.clear, lineWidth: 6))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
         }
-        .buttonStyle(.card)
+        .task {
+            await multiVM.addStream(channel: channel, program: program, appState: appState)
+        }
+        .onExitCommand {
+            dismissMultiView()
+        }
+        .sheet(isPresented: $showChannelPickerSheet) {
+            TVLiveChannelPickerView(appState: appState) { selectedChannel in
+                let prog = channelPrograms[selectedChannel.id]
+                Task {
+                    await multiVM.addStream(channel: selectedChannel, program: prog, appState: appState)
+                }
+            }
+        }
     }
-}
-
-struct JFItemsResponse: Decodable {
-    let Items: [JFItemDto]
-}
-
-
-struct TVStreamPickerView: View {
-    @ObservedObject var vm: TVMultiViewModel
-    @ObservedObject var appState: AppState
     
-    @State private var channels: [JFItemDto] = []
-    @State private var continueWatching: [JFItemDto] = []
-    @State private var isLoading = true
-    
-    @Environment(\.dismiss) private var dismiss
-    
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                if isLoading {
-                    ProgressView().scaleEffect(1.5)
-                } else {
-                    List {
-                        if !channels.isEmpty {
-                            Section("Live Channels") {
-                                let activeChannelIds = Set(vm.streams.compactMap { $0.channel?.id })
-                                ForEach(channels.filter { !activeChannelIds.contains($0.Id) }, id: \.Id) { item in
-                                    Button {
-                                        Task {
-                                            let dict: [String: Any] = ["Id": item.Id, "Name": item.Name]
-                                            if let channel = JFChannel(json: dict) { await vm.addChannel(channel, appState: appState) }
-                                            dismiss()
-                                        }
-                                    } label: {
-                                        HStack(spacing: 16) {
-                                            ChannelImageView(baseUrl: appState.serverURL, apiKey: appState.apiKey, channelId: item.Id).frame(width: 80, height: 45).cornerRadius(8)
-                                            Text(item.Name).font(.headline)
-                                            Spacer()
-                                        }
-                                        .padding(.vertical, 4)
-                                    }
-                                }
-                            }
+    @ViewBuilder
+    private func streamTile(index: Int) -> some View {
+        if multiVM.activeStreams.indices.contains(index) {
+            let item = multiVM.activeStreams[index]
+            let isFocusedAudio = (multiVM.activeAudioIndex == index)
+            
+            Button(action: {
+                multiVM.setAudioFocus(index: index)
+            }) {
+                ZStack(alignment: .bottomLeading) {
+                    DragonetPlayerPlayer(player: item.player)
+                        .ignoresSafeArea()
+                    
+                    HStack(spacing: 12) {
+                        ChannelImageView(baseUrl: appState.serverURL, apiKey: appState.apiKey, channelId: item.channel.id)
+                            .frame(width: 44, height: 44)
+                            .cornerRadius(6)
+                        
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.program?.name ?? item.channel.name)
+                                .font(.headline)
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                            Text(item.channel.name)
+                                .font(.caption)
+                                .foregroundColor(.white.opacity(0.8))
                         }
-                        if !continueWatching.isEmpty {
-                            Section("Library Content") {
-                                let activeLibraryIds = Set(vm.streams.compactMap { $0.libraryItem?.Id })
-                                ForEach(continueWatching.filter { !activeLibraryIds.contains($0.Id) }, id: \.Id) { item in
-                                    Button {
-                                        Task { await vm.addLibraryItem(item, appState: appState); dismiss() }
-                                    } label: {
-                                        HStack(spacing: 16) {
-                                            Image(systemName: "film").font(.title2).foregroundColor(.accentColor).frame(width: 80)
-                                            VStack(alignment: .leading) {
-                                                Text(item.Name).font(.headline)
-                                                if let type = item.Type as String? { Text(type).font(.caption).foregroundColor(.secondary) }
-                                            }
-                                            Spacer()
-                                        }
-                                        .padding(.vertical, 4)
-                                    }
-                                }
-                            }
+                        
+                        Spacer()
+                        
+                        if isFocusedAudio {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .foregroundColor(.blue)
+                                .font(.title3)
                         }
                     }
+                    .padding(14)
+                    .background(Color.black.opacity(0.65))
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(isFocusedAudio ? Color.blue : Color.white.opacity(0.3), lineWidth: isFocusedAudio ? 4 : 1)
+                )
             }
-            .navigationTitle("Add Stream to MultiView")
-            .task { await fetchPickerData() }
+            .buttonStyle(TVClearButtonStyle())
         }
     }
     
-    private func fetchPickerData() async {
-        if let url = URL(string: "\(appState.serverURL)/LiveTv/Channels?api_key=\(appState.apiKey)"),
-           let (data, _) = try? await URLSession.shared.data(from: url) {
-            let response = try? JSONDecoder().decode(JFItemsResponse.self, from: data)
-            self.channels = response?.Items ?? []
+    private func dismissMultiView() {
+        if let focused = multiVM.activeStreams.indices.contains(multiVM.activeAudioIndex) ? multiVM.activeStreams[multiVM.activeAudioIndex] : multiVM.activeStreams.first {
+            onSelectStreamToKeep(focused.channel)
         }
-        
-        var userId = ""
-        if let url = URL(string: "\(appState.serverURL)/Users/Me?api_key=\(appState.apiKey)"),
-           let (data, _) = try? await URLSession.shared.data(from: url),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let id = json["Id"] as? String {
-            userId = id
-        }
-        
-        if !userId.isEmpty {
-            if let url = URL(string: "\(appState.serverURL)/Users/\(userId)/Items/Resume?Limit=10&api_key=\(appState.apiKey)"),
-               let (data, _) = try? await URLSession.shared.data(from: url) {
-                let response = try? JSONDecoder().decode(JFItemsResponse.self, from: data)
-                self.continueWatching = response?.Items ?? []
-            }
-        }
-        self.isLoading = false
+        multiVM.cleanup()
+        dismiss()
     }
 }

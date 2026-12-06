@@ -148,7 +148,7 @@ final class HomeViewModel: ObservableObject {
         do {
             guard let base = URL(string: appState.serverURL)?.appendingPathComponent("/LiveTv/Channels") else { return nil }
             var comps = URLComponents(url: base, resolvingAgainstBaseURL: false)
-            comps?.queryItems = [URLQueryItem(name: "Limit", value: "500"), URLQueryItem(name: "StartIndex", value: "0")]
+            comps?.queryItems = [URLQueryItem(name: "Limit", value: "1000"), URLQueryItem(name: "StartIndex", value: "0")]
             var req = URLRequest(url: comps?.url ?? base)
             req.httpMethod = "GET"
             if !appState.accessToken.isEmpty { req.setValue(appState.accessToken, forHTTPHeaderField: "X-Emby-Token") }
@@ -172,7 +172,7 @@ final class HomeViewModel: ObservableObject {
             guard let base = URL(string: appState.serverURL)?.appendingPathComponent("/LiveTv/Channels") else { return nil }
             var comps = URLComponents(url: base, resolvingAgainstBaseURL: false)
             comps?.queryItems = [
-                URLQueryItem(name: "Limit", value: "500"),
+                URLQueryItem(name: "Limit", value: "1000"),
                 URLQueryItem(name: "StartIndex", value: "0"),
                 URLQueryItem(name: "EnableUserData", value: "true"),
                 URLQueryItem(name: "userId", value: appState.userID)
@@ -188,10 +188,7 @@ final class HomeViewModel: ObservableObject {
             } else if let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
                 for item in arr { if let ch = JFChannel(json: item) { list.append(ch) } }
             }
-            return list.sorted { a, b in
-                if a.isFavorite != b.isFavorite { return a.isFavorite }
-                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-            }
+            return list.sorted(by: channelLessThan)
         } catch {
             print("HomeView: fetchChannels error: \(error.localizedDescription)")
             return nil
@@ -204,7 +201,7 @@ final class HomeViewModel: ObservableObject {
             var comps = URLComponents(url: base, resolvingAgainstBaseURL: false)
             var q: [URLQueryItem] = [
                 URLQueryItem(name: "IsAiring", value: "true"),
-                URLQueryItem(name: "Limit", value: "500"),
+                URLQueryItem(name: "Limit", value: "1000"),
                 URLQueryItem(name: "fields", value: "Overview,OfficialRating,Genres,SeriesName,EpisodeTitle,RunTimeTicks,ParentIndexNumber,IndexNumber,TimerId,SeriesTimerId,IsRepeat,IsPremiere,IsNew,PrimaryImageAspectRatio")
             ]
             if !appState.userID.isEmpty { q.append(URLQueryItem(name: "userId", value: appState.userID)) }
@@ -237,7 +234,7 @@ final class HomeViewModel: ObservableObject {
         do {
             guard let base = URL(string: appState.serverURL)?.appendingPathComponent("/LiveTv/Programs") else { return nil }
             let now = Date()
-            let end = now.addingTimeInterval(24 * 3600)
+            let end = now.addingTimeInterval(72 * 3600)
 
             func filterParam(into q: inout [URLQueryItem]) {
                 switch filter {
@@ -252,7 +249,7 @@ final class HomeViewModel: ObservableObject {
             var q: [URLQueryItem] = [
                 URLQueryItem(name: "minEndDate",   value: iso.string(from: now)),
                 URLQueryItem(name: "maxStartDate", value: iso.string(from: end)),
-                URLQueryItem(name: "Limit",        value: "500"),
+                URLQueryItem(name: "Limit",        value: "2000"),
                 URLQueryItem(name: "fields",       value: "Overview,OfficialRating,Genres,SeriesName,EpisodeTitle,RunTimeTicks,ParentIndexNumber,IndexNumber,TimerId,SeriesTimerId,IsRepeat,IsPremiere,IsNew,PrimaryImageAspectRatio")
             ]
             filterParam(into: &q)
@@ -273,7 +270,7 @@ final class HomeViewModel: ObservableObject {
                 var qUtc: [URLQueryItem] = [
                     URLQueryItem(name: "minEndDate",   value: iso.string(from: now)),
                     URLQueryItem(name: "maxStartDate", value: iso.string(from: end)),
-                    URLQueryItem(name: "Limit",        value: "500"),
+                    URLQueryItem(name: "Limit",        value: "2000"),
                     URLQueryItem(name: "fields",       value: "Overview,OfficialRating,Genres,SeriesName,EpisodeTitle,RunTimeTicks,ParentIndexNumber,IndexNumber,TimerId,SeriesTimerId,IsRepeat,IsPremiere,IsNew,PrimaryImageAspectRatio")
                 ]
                 filterParam(into: &qUtc)
@@ -292,14 +289,37 @@ final class HomeViewModel: ObservableObject {
                 }
             }
 
-            // Deduplicate by SeriesName or Name to ensure a wide variety of shows instead of a marathon taking up the row
+            // Deduplicate programs cleanly per category
             var uniquePrograms: [JFProgram] = []
             var seenTitles: Set<String> = []
             
             for item in items {
-                let title = item.seriesName ?? item.name
-                if !seenTitles.contains(title) {
-                    seenTitles.insert(title)
+                // News: Filter out documentaries completely
+                if filter == .news {
+                    let isDoc = (item.genres ?? []).contains { g in
+                        let gl = g.lowercased()
+                        return gl.contains("documentary") || gl.contains("docuseries") || gl.contains("docudrama")
+                    } || item.name.localizedCaseInsensitiveContains("documentary")
+                      || (item.overview?.localizedCaseInsensitiveContains("documentary") == true)
+                    if isDoc { continue }
+                }
+
+                let titleKey: String
+                switch filter {
+                case .shows:
+                    titleKey = item.seriesName ?? item.name
+                case .movies:
+                    titleKey = item.name
+                case .news:
+                    titleKey = (item.channelName ?? "") + "_" + item.name
+                case .sports:
+                    titleKey = item.id
+                case .kids:
+                    titleKey = item.seriesName ?? item.name
+                }
+
+                if !seenTitles.contains(titleKey) {
+                    seenTitles.insert(titleKey)
                     uniquePrograms.append(item)
                 }
             }
@@ -313,7 +333,7 @@ final class HomeViewModel: ObservableObject {
                     return ca.localizedCaseInsensitiveCompare(cb) == .orderedAscending
                 }
                 return la < lb
-            }.prefixed(40)
+            }
         } catch {
             print("HomeView: fetchCategory error: \(error.localizedDescription)")
             return nil
@@ -408,11 +428,13 @@ final class HomeViewModel: ObservableObject {
 struct JFChannel: Identifiable, Hashable {
     let id: String
     let name: String
+    let number: String?
     let isFavorite: Bool
     
-    init(id: String, name: String, isFavorite: Bool = false) {
+    init(id: String, name: String, number: String? = nil, isFavorite: Bool = false) {
         self.id = id
         self.name = name
+        self.number = number
         self.isFavorite = isFavorite
     }
 
@@ -420,6 +442,7 @@ struct JFChannel: Identifiable, Hashable {
         guard let id = json["Id"] as? String else { return nil }
         self.id = id
         self.name = (json["Name"] as? String) ?? "Channel"
+        self.number = (json["ChannelNumber"] as? String) ?? (json["Number"] as? String)
         if let userData = json["UserData"] as? [String: Any], let isFav = userData["IsFavorite"] as? Bool {
             self.isFavorite = isFav
         } else {
@@ -430,12 +453,42 @@ struct JFChannel: Identifiable, Hashable {
 
 extension JFChannel {
     func asLiveDto(baseURL: String) -> LiveTvChannelDto {
-        LiveTvChannelDto(id: id, name: name, number: nil, startDate: nil, endDate: nil, baseURL: baseURL, userData: UserDataDto(isFavorite: isFavorite))
+        LiveTvChannelDto(id: id, name: name, number: number, startDate: nil, endDate: nil, baseURL: baseURL, userData: UserDataDto(isFavorite: isFavorite))
     }
 }
 
 extension LiveTvChannelDto {
     var asJFChannel: JFChannel {
-        JFChannel(id: id, name: name ?? "Channel", isFavorite: userData?.isFavorite ?? false)
+        JFChannel(id: id, name: name ?? "Channel", number: number, isFavorite: userData?.isFavorite ?? false)
     }
+}
+
+// MARK: - Natural Channel Sort
+
+extension JFChannel: Comparable {
+    public static func < (a: JFChannel, b: JFChannel) -> Bool {
+        if a.isFavorite != b.isFavorite { return a.isFavorite }
+        let aNum = a.number ?? ""
+        let bNum = b.number ?? ""
+        let aHas = !aNum.isEmpty
+        let bHas = !bNum.isEmpty
+        if aHas != bHas { return aHas }
+        if aHas && bHas {
+            let ac = numericComponents(aNum)
+            let bc = numericComponents(bNum)
+            if ac != bc { return ac.lexicographicallyPrecedes(bc) }
+        }
+        return a.name.localizedStandardCompare(b.name) == .orderedAscending
+    }
+
+    private static func numericComponents(_ number: String?) -> [Int] {
+        guard let number, !number.isEmpty else { return [Int.max] }
+        let parts = number.split { !$0.isNumber }
+        if parts.isEmpty { return [Int.max] }
+        return parts.map { Int($0) ?? Int.max }
+    }
+}
+
+func channelLessThan(_ a: JFChannel, _ b: JFChannel) -> Bool {
+    a < b
 }

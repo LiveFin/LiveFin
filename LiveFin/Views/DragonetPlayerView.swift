@@ -1439,12 +1439,12 @@ var effectiveProgram: JFProgram? {
         .gesture(
             DragGesture(minimumDistance: 25)
                 .onEnded { value in
-                    if value.translation.height < -40 {
+                    if value.translation.height > 40 {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                             showChannelDrawer = true
                         }
                         playerController?.cancelTimer()
-                    } else if value.translation.height > 40 {
+                    } else if value.translation.height < -40 {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                             showChannelDrawer = false
                         }
@@ -1456,11 +1456,17 @@ var effectiveProgram: JFProgram? {
         )
     }
 
-// MARK: - Channel Switcher Drawer (Swipe-Up Row)
+// MARK: - Channel Switcher Drawer (Swipe-Down Row)
 
 private var channelSwitchDrawer: some View {
     VStack(spacing: 0) {
         Spacer()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    showChannelDrawer = false
+                }
+            }
         
         VStack(alignment: .center, spacing: 8) {
             HStack {
@@ -1476,6 +1482,16 @@ private var channelSwitchDrawer: some View {
                     showChannelDrawer = false
                 }
             }
+            .gesture(
+                DragGesture(minimumDistance: 15)
+                    .onEnded { val in
+                        if val.translation.height > 20 || val.translation.height < -20 {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                showChannelDrawer = false
+                            }
+                        }
+                    }
+            )
             
             Text("Quick Switch")
                 .font(.subheadline.weight(.semibold))
@@ -1731,39 +1747,72 @@ private var bufferImageOverlay: some View {
             let highResBackdropURL = "\(server)/Items/\(targetId)/Images/Primary?api_key=\(appState.accessToken)&maxWidth=1280&quality=85"
             
             ZStack {
-                CachedAsyncImage(url: URL(string: cachedThumbnailURL)) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                    default:
-                        EmptyView()
-                    }
-                }
-                
                 CachedAsyncImage(url: URL(string: highResBackdropURL)) { phase in
                     switch phase {
                     case .success(let image):
                         image
                             .resizable()
-                            .aspectRatio(contentMode: .fit)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                            .opacity(0.35)
                     default:
-                        if let cid = vm.channel?.id {
-                            ChannelImageView(
-                                baseUrl: appState.serverURL,
-                                apiKey: appState.accessToken,
-                                channelId: cid
-                            )
-                            .frame(maxWidth: 240, maxHeight: 240)
-                            .aspectRatio(contentMode: .fit)
+                        CachedAsyncImage(url: URL(string: cachedThumbnailURL)) { thumbPhase in
+                            switch thumbPhase {
+                            case .success(let thumbImage):
+                                thumbImage
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .clipped()
+                                    .opacity(0.35)
+                            default:
+                                EmptyView()
+                            }
                         }
                     }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+
+                // Centered Program Image if available, otherwise Channel Logo
+                if let progId = effectiveProg?.id ?? appState.currentProgramId {
+                    let progImgURL = "\(server)/Items/\(progId)/Images/Primary?api_key=\(appState.accessToken)&maxWidth=600&quality=85"
+                    CachedAsyncImage(url: URL(string: progImgURL)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: 280, maxHeight: 180)
+                                .cornerRadius(12)
+                                .shadow(color: .black.opacity(0.9), radius: 14)
+                        default:
+                            if let cid = vm.channel?.id {
+                                ChannelImageView(
+                                    baseUrl: appState.serverURL,
+                                    apiKey: appState.accessToken,
+                                    channelId: cid
+                                )
+                                .frame(maxWidth: 160, maxHeight: 160)
+                                .aspectRatio(contentMode: .fit)
+                                .shadow(color: .black.opacity(0.9), radius: 14)
+                            }
+                        }
+                    }
+                } else if let cid = vm.channel?.id {
+                    ChannelImageView(
+                        baseUrl: appState.serverURL,
+                        apiKey: appState.accessToken,
+                        channelId: cid
+                    )
+                    .frame(maxWidth: 160, maxHeight: 160)
+                    .aspectRatio(contentMode: .fit)
+                    .shadow(color: .black.opacity(0.9), radius: 14)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
-            .opacity(0.35)
         }
     }
 }

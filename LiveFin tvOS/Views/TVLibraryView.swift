@@ -37,12 +37,11 @@ struct TVLibraryView: View {
                             .foregroundColor(.secondary)
                         
                         Text("Library Not Available")
-                            .font(.title)
-                            .fontWeight(.bold)
+                            .font(.system(size: 44, weight: .bold))
                             .foregroundColor(.primary)
                         
                         Text("Scan or add your user on your Admin Dashboard to access your media library")
-                            .font(.headline)
+                            .font(.system(size: 26))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 100)
@@ -117,7 +116,7 @@ struct TVLibrarySection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             Text(title)
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: 36, weight: .bold))
                 .foregroundColor(.primary)
                 .padding(.horizontal, 60)
             
@@ -183,8 +182,7 @@ struct TVLibraryCard: View {
                     .frame(height: 100)
                     .overlay(
                         Text(viewDto.Name)
-                            .font(.headline)
-                            .fontWeight(.bold)
+                            .font(.system(size: 28, weight: .bold))
                             .foregroundColor(.white)
                             .padding(.bottom, 20)
                             .padding(.horizontal, 24)
@@ -240,7 +238,7 @@ struct TVHorizontalItemsRow: View {
                             
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.displayName)
-                                    .font(.system(size: 22, weight: .semibold))
+                                    .font(.system(size: 24, weight: .semibold))
                                     .foregroundColor(.primary)
                                     .lineLimit(1)
                                 
@@ -260,7 +258,7 @@ struct TVHorizontalItemsRow: View {
                                     }()
 
                                     Text(subtitleText)
-                                        .font(.system(size: 18))
+                                        .font(.system(size: 20))
                                         .foregroundColor(.secondary)
                                         .lineLimit(1)
                                 }
@@ -366,7 +364,7 @@ struct TVLibraryCategoryView: View {
                     .padding(.top, 150)
             } else if viewModel.items.isEmpty {
                 Text("No media found.")
-                    .font(.title3)
+                    .font(.system(size: 30))
                     .foregroundColor(.secondary)
                     .padding(.top, 150)
             } else {
@@ -383,8 +381,7 @@ struct TVLibraryCategoryView: View {
                             }
                             
                             Text(item.Name)
-                                .font(.caption)
-                                .fontWeight(.medium)
+                                .font(.system(size: 24, weight: .semibold))
                                 .foregroundColor(.primary)
                                 .lineLimit(1)
                                 .frame(width: 260, alignment: .leading)

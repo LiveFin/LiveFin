@@ -872,10 +872,31 @@ struct RelatedSkeletonView: View {
 }
 
 struct LiveBadge: View {
+    private var dotSize: CGFloat {
+        #if os(tvOS)
+        14
+        #else
+        10
+        #endif
+    }
+    private var spacing: CGFloat {
+        #if os(tvOS)
+        6
+        #else
+        4
+        #endif
+    }
+
     var body: some View {
-        HStack(spacing: 4) {
-            Circle().fill(Color.red).frame(width: 10, height: 10)
-            Text("LIVE").font(.caption).foregroundColor(.red).bold()
+        HStack(spacing: spacing) {
+            Circle().fill(Color.red).frame(width: dotSize, height: dotSize)
+            Text("LIVE")
+                #if os(tvOS)
+                .font(.system(size: 18, weight: .bold))
+                #else
+                .font(.caption).bold()
+                #endif
+                .foregroundColor(.red)
         }
     }
 }
@@ -943,30 +964,97 @@ struct UpcomingProgramRow: View {
         return notRepeat && hasEpisodeOrSeries
     }
     @ViewBuilder private var newBadge: some View {
-        Text("New").font(.caption2).foregroundColor(.white)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Color.blue).cornerRadius(4)
+        Text("New")
+            #if os(tvOS)
+            .font(.system(size: 16, weight: .bold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            #else
+            .font(.caption2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            #endif
+            .foregroundColor(.white)
+            .background(Color.blue)
+            .cornerRadius(4)
+    }
+
+    private var iconSize: CGFloat {
+        #if os(tvOS)
+        64
+        #else
+        44
+        #endif
+    }
+    private var rowSpacing: CGFloat {
+        #if os(tvOS)
+        18
+        #else
+        12
+        #endif
+    }
+    private var rowHorizontalPadding: CGFloat {
+        #if os(tvOS)
+        20
+        #else
+        12
+        #endif
+    }
+    private var rowVerticalPadding: CGFloat {
+        #if os(tvOS)
+        14
+        #else
+        8
+        #endif
+    }
+    private var titleFont: Font {
+        #if os(tvOS)
+        .system(size: 24, weight: .semibold)
+        #else
+        .headline
+        #endif
+    }
+    private var subtitleFont: Font {
+        #if os(tvOS)
+        .system(size: 20)
+        #else
+        .subheadline
+        #endif
+    }
+    private var captionFont: Font {
+        #if os(tvOS)
+        .system(size: 18)
+        #else
+        .caption
+        #endif
+    }
+    private var caption2Font: Font {
+        #if os(tvOS)
+        .system(size: 16)
+        #else
+        .caption2
+        #endif
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: rowSpacing) {
             if let cid = program.channelId {
                 ChannelImageView(baseUrl: appState.serverURL, apiKey: appState.apiKey, channelId: cid)
-                    .frame(width: 44, height: 44)
+                    .frame(width: iconSize, height: iconSize)
             } else {
-                Color.clear.frame(width: 44, height: 44)
+                Color.clear.frame(width: iconSize, height: iconSize)
             }
             VStack(alignment: .leading, spacing: 4) {
                 if showName {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(program.name).font(.headline).lineLimit(2)
+                        Text(program.name).font(titleFont).lineLimit(2)
                         if showNew { newBadge }
                     }
                 } else if showNew { newBadge }
                 let lineParts = [seasonEpisode, subtitle].compactMap { $0 }
                 if !lineParts.isEmpty {
                     Text(lineParts.joined(separator: " • "))
-                        .font(.subheadline).foregroundColor(.secondary).lineLimit(2)
+                        .font(subtitleFont).foregroundColor(.secondary).lineLimit(2)
                 }
                 if let s = program.startDate {
                     let e = program.endDate ?? program.startDate?.addingTimeInterval(program.runTimeSeconds)
@@ -979,25 +1067,25 @@ struct UpcomingProgramRow: View {
                         Text(includeDate
                              ? "\(s.formatted(date: .abbreviated, time: .shortened)) - \(e.formatted(date: .abbreviated, time: .shortened))"
                              : "\(s.formatted(date: .omitted, time: .shortened)) - \(e.formatted(date: .omitted, time: .shortened))")
-                            .font(.caption).foregroundColor(.secondary)
+                            .font(captionFont).foregroundColor(.secondary)
                     } else {
                         Text(includeDate
                              ? s.formatted(date: .abbreviated, time: .shortened)
                              : s.formatted(date: .omitted, time: .shortened))
-                            .font(.caption).foregroundColor(.secondary)
+                            .font(captionFont).foregroundColor(.secondary)
                     }
                 }
                 if let cn = displayChannelName, !cn.isEmpty {
-                    Text(cn).font(.caption2).foregroundColor(.secondary)
+                    Text(cn).font(caption2Font).foregroundColor(.secondary)
                 }
             }
             Spacer()
             if (program.startDate ?? .distantPast) > Date() {
-                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                Image(systemName: "chevron.right").font(captionFont).foregroundColor(.secondary)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, rowHorizontalPadding)
+        .padding(.vertical, rowVerticalPadding)
         .task(id: program.channelId) {
             await fetchMissingChannelName()
         }
@@ -1066,8 +1154,34 @@ struct RelatedProgramCard: View {
     private var isiPad: Bool { false }
     #endif
     private var isMovie: Bool { program.isLikelyMovie && !program.primaryImageIsLandscape }
-    private var imageWidth: CGFloat { isMovie ? 120 : 220 }
-    private var imageHeight: CGFloat { isMovie ? 180 : 124 }
+    private var imageWidth: CGFloat {
+        #if os(tvOS)
+        isMovie ? 220 : 320
+        #else
+        isMovie ? 120 : 220
+        #endif
+    }
+    private var imageHeight: CGFloat {
+        #if os(tvOS)
+        isMovie ? 330 : 180
+        #else
+        isMovie ? 180 : 124
+        #endif
+    }
+    private var titleFont: Font {
+        #if os(tvOS)
+        .system(size: 24, weight: .semibold)
+        #else
+        .caption
+        #endif
+    }
+    private var subtitleFont: Font {
+        #if os(tvOS)
+        .system(size: 20)
+        #else
+        .caption2
+        #endif
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1095,9 +1209,9 @@ struct RelatedProgramCard: View {
             }
             .frame(width: imageWidth, height: imageHeight)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            Text(program.name).font(.caption).lineLimit(2).frame(width: imageWidth, alignment: .leading)
+            Text(program.name).font(titleFont).lineLimit(2).frame(width: imageWidth, alignment: .leading)
             if let ep = program.episodeTitle, !ep.isEmpty, !isMovie {
-                Text(ep).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                Text(ep).font(subtitleFont).foregroundColor(.secondary).lineLimit(1)
             }
         }
         .frame(width: imageWidth)

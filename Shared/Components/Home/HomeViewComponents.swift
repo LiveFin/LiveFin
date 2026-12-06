@@ -160,7 +160,7 @@ struct SectionHeader: View {
     var body: some View {
         Text(title)
             #if os(tvOS)
-            .font(.system(size: 30, weight: .bold))
+            .font(.system(size: 36, weight: .bold))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 60)
             .padding(.bottom, 12)
@@ -526,21 +526,21 @@ struct ProgramCard: View {
     }
     private var titleFont: Font {
         #if os(tvOS)
-        .system(size: 24, weight: .semibold)
+        .system(size: 26, weight: .semibold)
         #else
         .headline
         #endif
     }
     private var subtitleFont: Font {
         #if os(tvOS)
-        .system(size: 19)
+        .system(size: 22)
         #else
         .subheadline
         #endif
     }
     private var captionFont: Font {
         #if os(tvOS)
-        .system(size: 17)
+        .system(size: 20)
         #else
         .caption
         #endif
@@ -603,7 +603,7 @@ struct ProgramCard: View {
     }
     private var fallbackTextSize: CGFloat {
         #if os(tvOS)
-        18
+        22
         #else
         10
         #endif
@@ -930,21 +930,21 @@ struct LibraryItemCard: View {
     }
     private var titleFont: Font {
         #if os(tvOS)
-        .system(size: 24, weight: .semibold)
+        .system(size: 26, weight: .semibold)
         #else
         .headline
         #endif
     }
     private var subtitleFont: Font {
         #if os(tvOS)
-        .system(size: 19)
+        .system(size: 22)
         #else
         .subheadline
         #endif
     }
     private var captionFont: Font {
         #if os(tvOS)
-        .system(size: 17)
+        .system(size: 20)
         #else
         .caption
         #endif
@@ -998,7 +998,7 @@ struct LibraryItemCard: View {
     }
     private var fallbackTextSize: CGFloat {
         #if os(tvOS)
-        18
+        22
         #else
         10
         #endif

@@ -2124,12 +2124,12 @@ struct PlanktonPlayerView: View {
         .gesture(
             DragGesture(minimumDistance: 25)
                 .onEnded { value in
-                    if value.translation.height < -40 && (vm.playlist.count > 1 || vm.isEpisode) {
+                    if value.translation.height > 40 && (vm.playlist.count > 1 || vm.isEpisode) {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                             showEpisodesDrawer = true
                         }
                         playerController?.cancelTimer()
-                    } else if value.translation.height > 40 {
+                    } else if value.translation.height < -40 {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                             showEpisodesDrawer = false
                         }
@@ -2146,6 +2146,12 @@ struct PlanktonPlayerView: View {
     private var episodeSwitchDrawer: some View {
         VStack(spacing: 0) {
             Spacer()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showEpisodesDrawer = false
+                    }
+                }
             
             VStack(alignment: .center, spacing: 8) {
                 HStack {
@@ -2161,6 +2167,16 @@ struct PlanktonPlayerView: View {
                         showEpisodesDrawer = false
                     }
                 }
+                .gesture(
+                    DragGesture(minimumDistance: 15)
+                        .onEnded { val in
+                            if val.translation.height > 20 || val.translation.height < -20 {
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                    showEpisodesDrawer = false
+                                }
+                            }
+                        }
+                )
                 
                 // Header Row
                 HStack(alignment: .center, spacing: 10) {

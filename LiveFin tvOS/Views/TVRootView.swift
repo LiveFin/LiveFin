@@ -160,22 +160,29 @@ struct TVRootView: View {
                     .disabled(coordinator.isFullScreen)
 
                     // Overlay / PiP Layer
-                    if let channel = coordinator.activeChannel, let player = coordinator.player {
+                    if let channel = coordinator.activeChannel {
                         if coordinator.isFullScreen {
-                            TVDragonetPlayerContainer(channel: channel, player: player)
+                            TVDragonetPlayerContainer(channel: channel, player: coordinator.player)
                                 .environmentObject(appState)
                                 .environmentObject(coordinator)
+                                .environmentObject(homeVM)
                                 .transition(.opacity)
                                 .zIndex(100)
-                        } else {
+                        } else if let player = coordinator.player {
                             TVPiPOverlayView(channel: channel, player: player)
                                 .environmentObject(appState)
                                 .environmentObject(coordinator)
                                 .padding(.trailing, 60)
                                 .padding(.top, 40)
+                                .focusSection()
                                 .transition(.scale(scale: 0.8).combined(with: .opacity))
                                 .zIndex(90)
                         }
+                    }
+                }
+                .onPlayPauseCommand {
+                    if coordinator.activeChannel != nil && !coordinator.isFullScreen {
+                        coordinator.returnToFullScreen()
                     }
                 }
                 .task {
@@ -218,24 +225,26 @@ struct TVPiPOverlayView: View {
         Button {
             coordinator.returnToFullScreen()
         } label: {
-            ZStack(alignment: .topTrailing) {
+            ZStack(alignment: .bottomTrailing) {
                 DragonetPlayerPlayer(player: player, canBecomeFocused: false)
                     .frame(width: 440, height: 247.5)
                     .background(Color.black)
                     .cornerRadius(16)
                 
-                // Dismiss / Close Button
-                Button {
-                    coordinator.closePlayback(appState: appState)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.black.opacity(0.75)))
+                if isFocused {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("Full Screen")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.8)))
+                    .padding(12)
+                    .transition(.opacity)
                 }
-                .buttonStyle(.plain)
-                .padding(12)
             }
             .frame(width: 440, height: 247.5)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -244,27 +253,44 @@ struct TVPiPOverlayView: View {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.2), lineWidth: isFocused ? 4 : 1)
             )
             .scaleEffect(isFocused ? 1.08 : 1.0)
-            .shadow(color: .black.opacity(isFocused ? 0.8 : 0.4), radius: isFocused ? 20 : 10, x: 0, y: 6)
-            .animation(.easeOut(duration: 0.2), value: isFocused)
+            .shadow(color: isFocused ? Color.white.opacity(0.35) : Color.black.opacity(0.4), radius: isFocused ? 16 : 8, x: 0, y: 6)
+            .animation(.spring(response: 0.25, dampingFraction: 0.75), value: isFocused)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TVClearButtonStyle())
         .focused($isFocused)
     }
 }
 
 struct TVDragonetPlayerContainer: View {
     let channel: JFChannel
-    let player: AVPlayer
+    let player: AVPlayer?
     
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var coordinator: GlobalPlayerCoordinator
+    @EnvironmentObject var homeVM: HomeViewModel
+    
+    private var programMap: [String: JFProgram] {
+        var map: [String: JFProgram] = [:]
+        for prog in homeVM.onNow {
+            if let cid = prog.channelId {
+                map[cid] = prog
+            }
+        }
+        return map
+    }
     
     var body: some View {
-        TVDragonetPlayerView(channel: channel, customPlayer: player) {
-            coordinator.minimizeToPiP()
-        }
-        .onExitCommand {
-            coordinator.minimizeToPiP()
-        }
+        TVDragonetPlayerView(
+            channel: channel,
+            customPlayer: player,
+            initialChannels: homeVM.channels,
+            initialPrograms: programMap,
+            onMinimize: {
+                coordinator.minimizeToPiP()
+            },
+            onChannelChanged: { newChannel in
+                coordinator.activeChannel = newChannel
+            }
+        )
     }
 }

@@ -1198,7 +1198,13 @@ struct EpisodeRowView: View {
     #endif
     
     var body: some View {
-        let thumbWidth: CGFloat = horizontalSizeClass == .compact ? 120 : 160
+        let thumbWidth: CGFloat = {
+            #if os(tvOS)
+            return 240
+            #else
+            return horizontalSizeClass == .compact ? 120 : 160
+            #endif
+        }()
         let thumbHeight: CGFloat = thumbWidth * (9/16)
         
         HStack(alignment: .top, spacing: 16) {
@@ -1263,19 +1269,31 @@ struct EpisodeRowView: View {
             
             VStack(alignment: .leading, spacing: 6) {
                 Text(episode.Name)
+                    #if os(tvOS)
+                    .font(.system(size: 26, weight: .semibold))
+                    #else
                     .font(.headline)
+                    #endif
                     .foregroundColor(.primary)
                     .lineLimit(2)
                 
                 if let minutes = episode.runtimeMinutes {
                     Text("\(minutes) min")
+                        #if os(tvOS)
+                        .font(.system(size: 20, weight: .medium))
+                        #else
                         .font(.caption)
+                        #endif
                         .foregroundColor(.secondary)
                 }
                 
                 if let overview = episode.Overview, !overview.isEmpty {
                     Text(overview)
+                        #if os(tvOS)
+                        .font(.system(size: 20))
+                        #else
                         .font(.caption)
+                        #endif
                         .foregroundColor(.secondary)
                         .lineLimit(2)
                 }

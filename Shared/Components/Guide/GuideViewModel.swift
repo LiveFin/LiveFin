@@ -320,17 +320,16 @@ class GuideViewModel: ObservableObject {
 
     private init() {}
 
-    /// Calculates initial program window in hours (3 to 6 hours) based on number of channels.
-    /// Lower channel counts get up to 6 hours; higher channel counts scale down to 3 hours to optimize load time.
+    /// Calculates initial program window in hours based on number of channels.
     func initialProgramHours(for channelCount: Int) -> Double {
         if channelCount <= 25 {
-            return 6.0
+            return 12.0
         } else if channelCount <= 50 {
-            return 5.0
+            return 8.0
         } else if channelCount <= 100 {
-            return 4.0
+            return 6.0
         } else {
-            return 3.0
+            return 4.0
         }
     }
 

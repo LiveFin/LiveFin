@@ -203,6 +203,10 @@ func setOnTheGoMode(_ enabled: Bool) {
     )
     isOnTheGoMode = enabled
 
+    if enabled {
+        NotificationCenter.default.post(name: .onTheGoModeActivated, object: nil)
+    }
+
     Task {
         await fetchServerName()
         await fetchUserPermissions()
@@ -214,7 +218,7 @@ func setOnTheGoMode(_ enabled: Bool) {
 @MainActor
 private func startServerReachabilityMonitoring() {
     serverReachabilityTimer?.invalidate()
-    serverReachabilityTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+    serverReachabilityTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
         Task { @MainActor [weak self] in
             await self?.enableOnTheGoModeWhenNeeded()
         }
@@ -1214,3 +1218,8 @@ func sessionDidDeactivate(_ session: WCSession) { WCSession.default.activate() }
 #endif
 }
 #endif
+extension Notification.Name {
+    static let onTheGoModeActivated = Notification.Name("LiveFinOnTheGoModeActivated")
+}
+
+

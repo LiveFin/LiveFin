@@ -21,8 +21,8 @@ struct TVChannelsView: View {
                     ProgressView().scaleEffect(1.4)
                 } else if homeVM.channels.isEmpty {
                     VStack(spacing: 16) {
-                        Image(systemName: "tv.slash").font(.system(size: 56)).foregroundColor(.secondary)
-                        Text("No channels found").font(.title2).bold()
+                        Image(systemName: "tv.slash").font(.system(size: 72)).foregroundColor(.secondary)
+                        Text("No channels found").font(.system(size: 36, weight: .bold))
                     }
                 } else {
                     ScrollView {
@@ -63,7 +63,7 @@ struct TVChannelsView: View {
                 if channel.isFavorite {
                     Image(systemName: "heart.fill")
                         .foregroundColor(.red)
-                        .font(.caption)
+                        .font(.system(size: 18, weight: .semibold))
                         .padding(6)
                         .background(Color.black.opacity(0.5))
                         .clipShape(Circle())
@@ -72,8 +72,9 @@ struct TVChannelsView: View {
             }
 
             Text(channel.name)
-                .font(.callout)
+                .font(.system(size: 24, weight: .semibold))
                 .lineLimit(1)
+                .frame(width: 220)
         }
     }
 }
