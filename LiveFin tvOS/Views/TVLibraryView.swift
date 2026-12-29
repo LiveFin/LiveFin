@@ -37,12 +37,11 @@ struct TVLibraryView: View {
                             .foregroundColor(.secondary)
                         
                         Text("Library Not Available")
-                            .font(.title)
-                            .fontWeight(.bold)
+                            .font(.system(size: 44, weight: .bold))
                             .foregroundColor(.primary)
                         
                         Text("Scan or add your user on your Admin Dashboard to access your media library")
-                            .font(.headline)
+                            .font(.system(size: 26))
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 100)
@@ -117,7 +116,7 @@ struct TVLibrarySection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             Text(title)
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: 36, weight: .bold))
                 .foregroundColor(.primary)
                 .padding(.horizontal, 60)
             
@@ -183,8 +182,7 @@ struct TVLibraryCard: View {
                     .frame(height: 100)
                     .overlay(
                         Text(viewDto.Name)
-                            .font(.headline)
-                            .fontWeight(.bold)
+                            .font(.system(size: 28, weight: .bold))
                             .foregroundColor(.white)
                             .padding(.bottom, 20)
                             .padding(.horizontal, 24)
@@ -212,65 +210,96 @@ struct TVHorizontalItemsRow: View {
     @State private var streamContext: StreamContext?
     
     var body: some View {
+        let anyHasEpisodeSubtitle = items.contains { $0.Type == "Episode" }
+        let cardWidth: CGFloat = isLandscape ? 400 : 260
+        let cardHeight: CGFloat = isLandscape ? 225 : 390
+
         ZStack {
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 40) {
-                    ForEach(items) { item in
-                        // Note: We use NavigationLink around just the image, and place the title text
-                        // outside so it doesn't get distorted during the 3D tvOS parallax transformation.
+                ZStack(alignment: .topLeading) {
+                    if !items.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
-                            Group {
-                                if playDirectly {
-                                    Button {
-                                        coordinator.closePlayback(appState: appState)
-                                        streamContext = StreamContext(playlist: [item], startIndex: 0)
-                                    } label: {
-                                        TVMediaItemCardImage(item: item, isLandscape: isLandscape)
-                                            .environmentObject(appState)
-                                    }
-                                    .buttonStyle(.card)
-                                } else {
-                                    NavigationLink(destination: TVMediaItemDetailView(item: item).environmentObject(appState)) {
-                                        TVMediaItemCardImage(item: item, isLandscape: isLandscape)
-                                            .environmentObject(appState)
-                                    }
-                                    .buttonStyle(.card)
-                                }
-                            }
-                            
+                            Color.clear
+                                .frame(width: cardWidth, height: cardHeight)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.displayName)
-                                    .font(.system(size: 22, weight: .semibold))
-                                    .foregroundColor(.primary)
+                                Text("Title")
+                                    .font(.system(size: 24, weight: .semibold))
                                     .lineLimit(1)
-                                
-                                if item.Type == "Episode" {
-                                    let seasonStr = item.ParentIndexNumber.map { "S\($0)" }
-                                    let episodeStr = item.IndexNumber.map { "E\($0)" }
-                                    let seNumber = [seasonStr, episodeStr].compactMap { $0 }.joined(separator: "")
-                                    
-                                    let subtitleText: String = {
-                                        if !seNumber.isEmpty && !item.Name.isEmpty {
-                                            return "\(seNumber) • \(item.Name)"
-                                        } else if !seNumber.isEmpty {
-                                            return seNumber
-                                        } else {
-                                            return item.Name
-                                        }
-                                    }()
-
-                                    Text(subtitleText)
-                                        .font(.system(size: 18))
-                                        .foregroundColor(.secondary)
+                                if anyHasEpisodeSubtitle {
+                                    Text("S1E1 • Episode")
+                                        .font(.system(size: 20))
                                         .lineLimit(1)
                                 }
                             }
-                            .frame(width: isLandscape ? 400 : 260, alignment: .leading)
+                            .frame(width: cardWidth, alignment: .leading)
+                        }
+                        .padding(.vertical, 34)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .frame(width: 1, alignment: .topLeading)
+                        .clipped()
+                        .opacity(0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+
+                    LazyHStack(alignment: .top, spacing: 40) {
+                        ForEach(items) { item in
+                            // Note: We use NavigationLink around just the image, and place the title text
+                            // outside so it doesn't get distorted during the 3D tvOS parallax transformation.
+                            VStack(alignment: .leading, spacing: 16) {
+                                Group {
+                                    if playDirectly {
+                                        Button {
+                                            coordinator.closePlayback(appState: appState)
+                                            streamContext = StreamContext(playlist: [item], startIndex: 0)
+                                        } label: {
+                                            TVMediaItemCardImage(item: item, isLandscape: isLandscape)
+                                                .environmentObject(appState)
+                                        }
+                                        .buttonStyle(.card)
+                                    } else {
+                                        NavigationLink(destination: TVMediaItemDetailView(item: item).environmentObject(appState)) {
+                                            TVMediaItemCardImage(item: item, isLandscape: isLandscape)
+                                                .environmentObject(appState)
+                                        }
+                                        .buttonStyle(.card)
+                                    }
+                                }
+                                
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.displayName)
+                                        .font(.system(size: 24, weight: .semibold))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                    
+                                    if item.Type == "Episode" {
+                                        let seasonStr = item.ParentIndexNumber.map { "S\($0)" }
+                                        let episodeStr = item.IndexNumber.map { "E\($0)" }
+                                        let seNumber = [seasonStr, episodeStr].compactMap { $0 }.joined(separator: "")
+                                        
+                                        let subtitleText: String = {
+                                            if !seNumber.isEmpty && !item.Name.isEmpty {
+                                                return "\(seNumber) • \(item.Name)"
+                                            } else if !seNumber.isEmpty {
+                                                return seNumber
+                                            } else {
+                                                return item.Name
+                                            }
+                                        }()
+
+                                        Text(subtitleText)
+                                            .font(.system(size: 20))
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(width: isLandscape ? 400 : 260, alignment: .leading)
+                            }
                         }
                     }
+                    .padding(.horizontal, 60)
+                    .padding(.vertical, 30) // Room for focus scale bounce
                 }
-                .padding(.horizontal, 60)
-                .padding(.vertical, 30) // Room for focus scale bounce
             }
             .padding(.vertical, -30)
         }
@@ -366,7 +395,7 @@ struct TVLibraryCategoryView: View {
                     .padding(.top, 150)
             } else if viewModel.items.isEmpty {
                 Text("No media found.")
-                    .font(.title3)
+                    .font(.system(size: 30))
                     .foregroundColor(.secondary)
                     .padding(.top, 150)
             } else {
@@ -383,8 +412,7 @@ struct TVLibraryCategoryView: View {
                             }
                             
                             Text(item.Name)
-                                .font(.caption)
-                                .fontWeight(.medium)
+                                .font(.system(size: 24, weight: .semibold))
                                 .foregroundColor(.primary)
                                 .lineLimit(1)
                                 .frame(width: 260, alignment: .leading)

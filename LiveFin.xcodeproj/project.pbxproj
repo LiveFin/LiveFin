@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		EBA108B930DEEBE500442738 /* TVServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EBA108B830DEEBE500442738 /* TVServices.framework */; };
+		EBA108C030DEEBE500442738 /* LiveFin Top Shelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = EBA108B730DEEBE500442738 /* LiveFin Top Shelf.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		EBCC8A802DA88B95003DF1A6 /* JellyfinAPI in Frameworks */ = {isa = PBXBuildFile; productRef = EBCC8A7F2DA88B95003DF1A6 /* JellyfinAPI */; };
 		EBCC8A862DA96727003DF1A6 /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = EBCC8A852DA96727003DF1A6 /* NukeUI */; };
 		EBCC8A882DA967E2003DF1A6 /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = EBCC8A872DA967E2003DF1A6 /* Nuke */; };
@@ -17,6 +19,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		EBA108BE30DEEBE500442738 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EBCC8A042DA88899003DF1A6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EBA108B630DEEBE500442738;
+			remoteInfo = "LiveFin Top Shelf";
+		};
 		EBCC8A1A2DA8889B003DF1A6 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = EBCC8A042DA88899003DF1A6 /* Project object */;
@@ -50,10 +59,22 @@
 			);
 			name = "Embed Watch Content";
 		};
+		EBA108C130DEEBE500442738 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			dstPath = "";
+			dstSubfolder = PlugIns;
+			files = (
+				EBA108C030DEEBE500442738 /* LiveFin Top Shelf.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		EB15E79D2EED2DCF00A778BD /* LiveFin tvOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "LiveFin tvOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		EBA108B730DEEBE500442738 /* LiveFin Top Shelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "LiveFin Top Shelf.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		EBA108B830DEEBE500442738 /* TVServices.framework */ = {isa = PBXFileReference; name = TVServices.framework; path = Library/Frameworks/TVServices.framework; sourceTree = DEVELOPER_DIR; };
+		EBA108C730DEEC1C00442738 /* LiveFin-tvOS-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "LiveFin-tvOS-Info.plist"; sourceTree = "<group>"; };
 		EBCC8A0C2DA88899003DF1A6 /* LiveFin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LiveFin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EBCC8A192DA8889B003DF1A6 /* LiveFinTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiveFinTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		EBCC8A232DA8889B003DF1A6 /* LiveFinUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiveFinUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -77,13 +98,6 @@
 			);
 			target = EB15E79C2EED2DCF00A778BD /* LiveFin tvOS */;
 		};
-		EB18D7D02FF2F8B3001123BC /* Exceptions for "LiveFin" folder in "LiveFin" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Info.plist,
-			);
-			target = EBCC8A0B2DA88899003DF1A6 /* LiveFin */;
-		};
 		EB18D7DC2FF2FEEB001123BC /* Exceptions for "Shared" folder in "LiveFin tvOS" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -92,6 +106,13 @@
 				Components/Recording/NotificationManager.swift,
 			);
 			target = EB15E79C2EED2DCF00A778BD /* LiveFin tvOS */;
+		};
+		EBA108C530DEEBE500442738 /* Exceptions for "LiveFin Top Shelf" folder in "LiveFin Top Shelf" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = EBA108B630DEEBE500442738 /* LiveFin Top Shelf */;
 		};
 		EBA8FA34304BC6D100ECFEDB /* Exceptions for "Shared" folder in "LiveFin Watch App" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -129,10 +150,17 @@
 			path = "LiveFin tvOS";
 			sourceTree = "<group>";
 		};
+		EBA108BA30DEEBE500442738 /* LiveFin Top Shelf */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				EBA108C530DEEBE500442738 /* Exceptions for "LiveFin Top Shelf" folder in "LiveFin Top Shelf" target */,
+			);
+			path = "LiveFin Top Shelf";
+			sourceTree = "<group>";
+		};
 		EBCC8A0E2DA88899003DF1A6 /* LiveFin */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				EB18D7D02FF2F8B3001123BC /* Exceptions for "LiveFin" folder in "LiveFin" target */,
 				EB0B2C2B300B4F9E0079F44B /* Exceptions for "LiveFin" folder in "LiveFin tvOS" target */,
 			);
 			path = LiveFin;
@@ -150,6 +178,12 @@
 			isa = PBXFrameworksBuildPhase;
 			files = (
 				EBE9DFB2300E73D6006D505B /* JellyfinAPI in Frameworks */,
+			);
+		};
+		EBA108B430DEEBE500442738 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+				EBA108B930DEEBE500442738 /* TVServices.framework in Frameworks */,
 			);
 		};
 		EBCC8A092DA88899003DF1A6 /* Frameworks */ = {
@@ -183,10 +217,12 @@
 		EBCC8A032DA88899003DF1A6 = {
 			isa = PBXGroup;
 			children = (
+				EBA108C730DEEC1C00442738 /* LiveFin-tvOS-Info.plist */,
 				EBCC8A0E2DA88899003DF1A6 /* LiveFin */,
 				EBE19BC12F058A7A00C21C63 /* LiveFin Watch App */,
 				EB15E79E2EED2DCF00A778BD /* LiveFin tvOS */,
 				EB130A632EDB353D00381D60 /* Shared */,
+				EBA108BA30DEEBE500442738 /* LiveFin Top Shelf */,
 				EBE9DFB0300E73D6006D505B /* Frameworks */,
 				EBCC8A0D2DA88899003DF1A6 /* Products */,
 			);
@@ -200,6 +236,7 @@
 				EBCC8A232DA8889B003DF1A6 /* LiveFinUITests.xctest */,
 				EB15E79D2EED2DCF00A778BD /* LiveFin tvOS.app */,
 				EBE19BC02F058A7A00C21C63 /* LiveFin Watch App.app */,
+				EBA108B730DEEBE500442738 /* LiveFin Top Shelf.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -207,6 +244,7 @@
 		EBE9DFB0300E73D6006D505B /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
+				EBA108B830DEEBE500442738 /* TVServices.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -221,11 +259,13 @@
 				EB15E7992EED2DCF00A778BD /* Sources */,
 				EB15E79A2EED2DCF00A778BD /* Frameworks */,
 				EB15E79B2EED2DCF00A778BD /* Resources */,
+				EBA108C130DEEBE500442738 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				EB18D7DA2FF2FE06001123BC /* PBXTargetDependency */,
+				EBA108BF30DEEBE500442738 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				EB130A632EDB353D00381D60 /* Shared */,
@@ -238,6 +278,24 @@
 			productName = "LiveFin tvOS";
 			productReference = EB15E79D2EED2DCF00A778BD /* LiveFin tvOS.app */;
 			productType = "com.apple.product-type.application";
+		};
+		EBA108B630DEEBE500442738 /* LiveFin Top Shelf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EBA108C430DEEBE500442738 /* Build configuration list for PBXNativeTarget "LiveFin Top Shelf" */;
+			buildPhases = (
+				EBA108B330DEEBE500442738 /* Sources */,
+				EBA108B430DEEBE500442738 /* Frameworks */,
+				EBA108B530DEEBE500442738 /* Resources */,
+			);
+			buildRules = (
+			);
+			fileSystemSynchronizedGroups = (
+				EBA108BA30DEEBE500442738 /* LiveFin Top Shelf */,
+			);
+			name = "LiveFin Top Shelf";
+			productName = "LiveFin Top Shelf";
+			productReference = EBA108B730DEEBE500442738 /* LiveFin Top Shelf.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		EBCC8A0B2DA88899003DF1A6 /* LiveFin */ = {
 			isa = PBXNativeTarget;
@@ -334,11 +392,14 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 2620;
+				LastSwiftUpdateCheck = 2730;
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
 					EB15E79C2EED2DCF00A778BD = {
 						CreatedOnToolsVersion = 26.1.1;
+					};
+					EBA108B630DEEBE500442738 = {
+						CreatedOnToolsVersion = 27.3;
 					};
 					EBCC8A0B2DA88899003DF1A6 = {
 						CreatedOnToolsVersion = 16.3;
@@ -381,12 +442,18 @@
 				EB15E79C2EED2DCF00A778BD /* LiveFin tvOS */,
 				EBCC8A182DA8889B003DF1A6 /* LiveFinTests */,
 				EBCC8A222DA8889B003DF1A6 /* LiveFinUITests */,
+				EBA108B630DEEBE500442738 /* LiveFin Top Shelf */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		EB15E79B2EED2DCF00A778BD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		EBA108B530DEEBE500442738 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -415,6 +482,11 @@
 
 /* Begin PBXSourcesBuildPhase section */
 		EB15E7992EED2DCF00A778BD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
+		EBA108B330DEEBE500442738 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			files = (
 			);
@@ -454,6 +526,11 @@
 			isa = PBXTargetDependency;
 			productRef = EB18D7D92FF2FE06001123BC /* JellyfinAPI */;
 		};
+		EBA108BF30DEEBE500442738 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EBA108B630DEEBE500442738 /* LiveFin Top Shelf */;
+			targetProxy = EBA108BE30DEEBE500442738 /* PBXContainerItemProxy */;
+		};
 		EBCC8A1B2DA8889B003DF1A6 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = EBCC8A0B2DA88899003DF1A6 /* LiveFin */;
@@ -478,6 +555,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = tvOS;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_ENTITLEMENTS = "LiveFin tvOS/LiveFin tvOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=appletvos*]" = "iPhone Distribution";
 				CODE_SIGN_STYLE = Manual;
@@ -488,7 +566,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "";
+				INFOPLIST_FILE = "LiveFin-tvOS-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = LiveFin;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
@@ -503,6 +581,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=appletvos*]" = tvo;
+				REGISTER_APP_GROUPS = YES;
 				SDKROOT = appletvos;
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -522,6 +601,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = tvOS;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_ENTITLEMENTS = "LiveFin tvOS/LiveFin tvOS.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=appletvos*]" = "iPhone Distribution";
 				CODE_SIGN_STYLE = Manual;
@@ -532,7 +612,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "";
+				INFOPLIST_FILE = "LiveFin-tvOS-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = LiveFin;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
@@ -547,11 +627,80 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=appletvos*]" = tvo;
+				REGISTER_APP_GROUPS = YES;
 				SDKROOT = appletvos;
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 26.1;
+			};
+			name = Release;
+		};
+		EBA108C230DEEBE500442738 /* Debug configuration for PBXNativeTarget "LiveFin Top Shelf" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "LiveFin Top Shelf/LiveFin Top Shelf.entitlements";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=appletvos*]" = "iPhone Distribution";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "LiveFin Top Shelf/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "LiveFin Top Shelf";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.kpgamingz.LiveFin.LiveFin-Top-Shelf";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 26.1;
+			};
+			name = Debug;
+		};
+		EBA108C330DEEBE500442738 /* Release configuration for PBXNativeTarget "LiveFin Top Shelf" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "LiveFin Top Shelf/LiveFin Top Shelf.entitlements";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=appletvos*]" = "iPhone Distribution";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "LiveFin Top Shelf/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "LiveFin Top Shelf";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.kpgamingz.LiveFin.LiveFin-Top-Shelf";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
@@ -711,7 +860,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.4.2;
+				MARKETING_VERSION = 2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kpgamingz.LiveFin;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -749,7 +898,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.4.2;
+				MARKETING_VERSION = 2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.kpgamingz.LiveFin;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -915,6 +1064,14 @@
 			buildConfigurations = (
 				EB15E7AE2EED2DD100A778BD /* Debug configuration for PBXNativeTarget "LiveFin tvOS" */,
 				EB15E7AF2EED2DD100A778BD /* Release configuration for PBXNativeTarget "LiveFin tvOS" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		EBA108C430DEEBE500442738 /* Build configuration list for PBXNativeTarget "LiveFin Top Shelf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EBA108C230DEEBE500442738 /* Debug configuration for PBXNativeTarget "LiveFin Top Shelf" */,
+				EBA108C330DEEBE500442738 /* Release configuration for PBXNativeTarget "LiveFin Top Shelf" */,
 			);
 			defaultConfigurationName = Release;
 		};

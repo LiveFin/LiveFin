@@ -76,6 +76,7 @@ private let guideCacheFolder = "GuideCache"
 private let epgFilePrefix = "epg_day_"
 private let epgFileExt = ".json"
 private let channelsCacheFile = "channels.json"
+private let sportsScheduleCacheFile = "sports_schedule.json"
 
 private func guideCacheDirectory() throws -> URL {
     let fm = FileManager.default
@@ -93,6 +94,10 @@ private func channelsCacheURL() throws -> URL {
 
 private func epgCacheURL(forDayKey key: String) throws -> URL {
     try guideCacheDirectory().appendingPathComponent(epgFilePrefix + key + epgFileExt)
+}
+
+private func sportsScheduleCacheURL() throws -> URL {
+    try guideCacheDirectory().appendingPathComponent(sportsScheduleCacheFile)
 }
 
 private let dayFileFormatter: DateFormatter = {
@@ -121,6 +126,12 @@ private struct ChannelCacheFile: Codable {
 
 private struct EPGCacheFile: Codable {
     let dayKey: String
+    let timestamp: Date
+    let items: [BaseItemDto]
+}
+
+private struct SportsScheduleCacheFile: Codable {
+    let serverURL: String
     let timestamp: Date
     let items: [BaseItemDto]
 }
@@ -320,17 +331,16 @@ class GuideViewModel: ObservableObject {
 
     private init() {}
 
-    /// Calculates initial program window in hours (3 to 6 hours) based on number of channels.
-    /// Lower channel counts get up to 6 hours; higher channel counts scale down to 3 hours to optimize load time.
+    /// Calculates initial program window in hours based on number of channels.
     func initialProgramHours(for channelCount: Int) -> Double {
         if channelCount <= 25 {
-            return 6.0
+            return 12.0
         } else if channelCount <= 50 {
-            return 5.0
+            return 8.0
         } else if channelCount <= 100 {
-            return 4.0
+            return 6.0
         } else {
-            return 3.0
+            return 4.0
         }
     }
 
@@ -589,7 +599,7 @@ class GuideViewModel: ObservableObject {
             URLQueryItem(name: "endDate", value: iso8601Basic.string(from: endTime)),
             URLQueryItem(name: "EnableImages", value: "false"),
             URLQueryItem(name: "EnableUserData", value: "true"),
-            URLQueryItem(name: "fields", value: "Overview,OfficialRating,Genres,SeriesName,EpisodeTitle,ParentIndexNumber,IndexNumber,IsRepeat,IsMovie,ImageTags,ChannelId,ProgramId,TimerId,SeriesTimerId,SeriesId,IsSeries")
+            URLQueryItem(name: "fields", value: "Overview,OfficialRating,Genres,SeriesName,EpisodeTitle,ParentIndexNumber,IndexNumber,IsRepeat,IsMovie,IsSports,IsNews,IsKids,IsPremiere,IsNew,RunTimeTicks,PrimaryImageAspectRatio,ChannelName,ImageTags,ChannelId,ProgramId,TimerId,SeriesTimerId,SeriesId,IsSeries")
         ]
         if !appState.userID.isEmpty {
             comps?.queryItems?.append(URLQueryItem(name: "userId", value: appState.userID))
@@ -814,5 +824,143 @@ class GuideViewModel: ObservableObject {
 
     nonisolated func epgCacheFileURL(for day: Date) throws -> URL {
         return try epgCacheURL(forDayKey: dayKey(from: day))
+    }
+
+    // MARK: - Shared Guide & Sports Schedule Cache
+
+    /// Returns all currently cached channels and EPG programs across today and upcoming days
+    /// from in-memory Guide state and on-disk `GuideCache` files without making network calls.
+    func cachedScheduleSnapshot() async -> (channels: [LiveTvChannelDto], programs: [BaseItemDto], hasFreshTodayEPG: Bool) {
+        if !hasLoadedChannels && sortedChannels.isEmpty {
+            hasLoadedChannels = await loadChannelsFromCache()
+        }
+
+        let today = guideStartOfDay(Date())
+        var seenKeys: Set<String> = []
+        var allPrograms: [BaseItemDto] = []
+
+        func appendUnique(_ item: BaseItemDto) {
+            let startStamp = Int(item.startDate?.timeIntervalSince1970 ?? 0)
+            let key = "\(item.id ?? "")|\(item.channelId ?? "")|\(startStamp)"
+            if !seenKeys.contains(key) {
+                seenKeys.insert(key)
+                allPrograms.append(item)
+            }
+        }
+
+        // 1. Collect programs already in memory for today & upcoming days
+        for (day, channelMap) in groupedPrograms where guideStartOfDay(day) >= today {
+            for (_, items) in channelMap {
+                for item in items {
+                    appendUnique(item)
+                }
+            }
+        }
+
+        // 2. Load any additional cached EPG day files from disk (`epg_day_yyyy-MM-dd.json`)
+        let diskPrograms: [(Date, [BaseItemDto])] = await Task.detached(priority: .utility) {
+            var loaded: [(Date, [BaseItemDto])] = []
+            guard let dir = try? guideCacheDirectory() else { return loaded }
+            let fm = FileManager.default
+            guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return loaded }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+
+            for url in files where url.lastPathComponent.hasPrefix(epgFilePrefix) && url.pathExtension == "json" {
+                let name = url.deletingPathExtension().lastPathComponent
+                let key = String(name.dropFirst(epgFilePrefix.count))
+                guard let fileDay = dateFromDayKey(key), guideStartOfDay(fileDay) >= today else { continue }
+                if let data = try? Data(contentsOf: url),
+                   let cached = try? decoder.decode(EPGCacheFile.self, from: data) {
+                    loaded.append((guideStartOfDay(fileDay), cached.items))
+                }
+            }
+            return loaded
+        }.value
+
+        for (day, items) in diskPrograms {
+            if groupedPrograms[day] == nil && !items.isEmpty {
+                groupedPrograms[day] = await backgroundProcessAndGroup(programs: items, for: day)
+            }
+            for item in items {
+                appendUnique(item)
+            }
+        }
+
+        return (sortedChannels, allPrograms, epgCacheIsFresh(for: today))
+    }
+
+    /// Ensures the Guide channel list and today's EPG window are populated in `GuideCache`,
+    /// reusing existing cached data whenever available unless `forceRefresh` is requested.
+    func ensureGuideScheduleCached(appState: AppState, forceRefresh: Bool = false) async -> (channels: [LiveTvChannelDto], programs: [BaseItemDto]) {
+        let initialSnapshot = await cachedScheduleSnapshot()
+        if !forceRefresh && !initialSnapshot.programs.isEmpty && initialSnapshot.hasFreshTodayEPG {
+            return (initialSnapshot.channels, initialSnapshot.programs)
+        }
+
+        if forceRefresh || sortedChannels.isEmpty || !channelsCacheIsFresh() {
+            await loadChannels(appState: appState)
+        }
+
+        let now = Date()
+        let today = guideStartOfDay(now)
+        if forceRefresh || initialSnapshot.programs.isEmpty || !epgCacheIsFresh(for: today) {
+            let cal = Calendar.current
+            let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+            var alignedComps = DateComponents()
+            alignedComps.year = comps.year
+            alignedComps.month = comps.month
+            alignedComps.day = comps.day
+            alignedComps.hour = comps.hour
+            alignedComps.minute = (comps.minute ?? 0) >= 30 ? 30 : 0
+            let baseStart = max(today, cal.date(from: alignedComps) ?? now)
+            let initialHours = max(initialProgramHours(for: sortedChannels.count), 8.0)
+            let initialEnd = min(baseStart.addingTimeInterval(initialHours * 3600), guideEndOfDay(today))
+            let visibleMinutes = max(60.0, guideEndOfDay(today).timeIntervalSince(baseStart) / 60.0)
+
+            await fetchEPGTimeWindow(
+                for: today,
+                from: baseStart,
+                to: initialEnd,
+                appState: appState,
+                baseStart: baseStart,
+                visibleWidth: CGFloat(visibleMinutes) * guidePxPerMinute
+            )
+        }
+
+        let updatedSnapshot = await cachedScheduleSnapshot()
+        return (updatedSnapshot.channels, updatedSnapshot.programs)
+    }
+
+    func loadCachedSportsSchedule(for serverURL: String) async -> (items: [BaseItemDto], isFresh: Bool)? {
+        let normalizedServer = serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        return await Task.detached(priority: .userInitiated) {
+            guard let url = try? sportsScheduleCacheURL(),
+                  let data = try? Data(contentsOf: url) else { return nil }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            guard let decoded = try? decoder.decode(SportsScheduleCacheFile.self, from: data) else { return nil }
+            let cachedServer = decoded.serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+            guard cachedServer == normalizedServer else { return nil }
+            let isFresh = Date().timeIntervalSince(decoded.timestamp) < epgCacheTTL
+            return (decoded.items, isFresh)
+        }.value
+    }
+
+    func saveCachedSportsSchedule(_ items: [BaseItemDto], for serverURL: String) async {
+        let normalizedServer = serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        await Task.detached(priority: .utility) {
+            do {
+                let payload = SportsScheduleCacheFile(
+                    serverURL: normalizedServer,
+                    timestamp: Date(),
+                    items: items
+                )
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                let data = try encoder.encode(payload)
+                try data.write(to: try sportsScheduleCacheURL(), options: [.atomic])
+            } catch {}
+        }.value
     }
 }

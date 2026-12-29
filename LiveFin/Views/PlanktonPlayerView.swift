@@ -163,6 +163,7 @@ final class PlanktonPlayerViewModel: ObservableObject {
     @Published var controlsVisible: Bool = true
     @Published var isPlaying: Bool = true
     @Published var isBuffering: Bool = true
+    @Published var hasRenderedVideo: Bool = false
     @Published var isPiPActive: Bool = false
     @Published var isCCEnabled: Bool = false
     
@@ -222,6 +223,7 @@ final class PlanktonPlayerViewModel: ObservableObject {
     private var playerStatusObserver: NSKeyValueObservation?
     
     private var hasResumedCurrentItem = false
+    private var lastPlaybackTime: CMTime = .invalid
     private var lastReportedTicks: Int64 = 0
     private var nowPlayingInfo: [String: Any] = [:]
     
@@ -449,6 +451,8 @@ final class PlanktonPlayerViewModel: ObservableObject {
         self.errorMessage = nil
         self.hasResumedCurrentItem = false
         self.isBuffering = true
+        self.hasRenderedVideo = false
+        self.lastPlaybackTime = .invalid
         self.isSettingUpPlayerItem = true
         self.currentTime = 0
         self.duration = 0
@@ -749,6 +753,7 @@ final class PlanktonPlayerViewModel: ObservableObject {
             timeObserver = nil
         }
         itemStatusObserver?.invalidate()
+        self.lastPlaybackTime = .invalid
         
         itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
             DispatchQueue.main.async {
@@ -797,6 +802,15 @@ final class PlanktonPlayerViewModel: ObservableObject {
                 
                 if !self.isScrubbing && !self.isSeeking {
                     self.currentTime = time.seconds
+                }
+                
+                if !self.isSettingUpPlayerItem && !self.isSeeking && self.player.timeControlStatus == .playing {
+                    if self.lastPlaybackTime.isValid && time != self.lastPlaybackTime {
+                        if !self.hasRenderedVideo {
+                            self.hasRenderedVideo = true
+                        }
+                    }
+                    self.lastPlaybackTime = time
                 }
                 
                 // Subtitle Sync Engine (Only used if native HLS tracks aren't active)
@@ -892,6 +906,8 @@ final class PlanktonPlayerViewModel: ObservableObject {
     func retryPlayback() {
         self.errorMessage = nil
         self.isBuffering = true
+        self.hasRenderedVideo = false
+        self.lastPlaybackTime = .invalid
         Task {
             let resume = self.currentTime > 0 ? self.currentTime : nil
             await self.playCurrentSelection(resumeTime: resume)
@@ -1822,6 +1838,11 @@ struct PlanktonPlayerView: View {
                 .ignoresSafeArea()
             }
             
+            bufferImageOverlay
+                .allowsHitTesting(false)
+                .opacity((!vm.hasRenderedVideo && !vm.isExternalPlaybackActive && vm.errorMessage == nil) ? 1 : 0)
+                .animation(.easeInOut(duration: 0.4), value: vm.hasRenderedVideo)
+            
             if vm.isBuffering && vm.errorMessage == nil {
                 ProgressView()
                     .progressViewStyle(CircularProgressViewStyle(tint: .white))
@@ -1943,6 +1964,118 @@ struct PlanktonPlayerView: View {
         }
     }
     
+    private func localDownloadedArtwork(for item: JFItemDto) -> UIImage? {
+        guard let downloaded = DownloadManager.shared.downloadedItems.first(where: { $0.id == item.Id }),
+              let filename = downloaded.localImageFilename ?? downloaded.localSeriesImageFilename else {
+            return nil
+        }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return UIImage(contentsOfFile: docs.appendingPathComponent(filename).path)
+    }
+
+    private var bufferImageOverlay: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+
+                if let item = vm.currentItem {
+                    let server = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
+                    let token = !appState.accessToken.isEmpty ? appState.accessToken : appState.apiKey
+                    let localImage = localDownloadedArtwork(for: item)
+
+                    if !server.isEmpty && !token.isEmpty {
+                        let targetImageId = item.ImageTags?["Primary"] != nil ? item.Id : item.effectiveImageItemId
+                        let cachedThumbnailURL = "\(server)/Items/\(targetImageId)/Images/Primary?api_key=\(token)&maxWidth=500&quality=80"
+                        let highResURL = "\(server)/Items/\(targetImageId)/Images/Primary?api_key=\(token)&maxWidth=1920&quality=85"
+
+                        // Dimmed full-screen backdrop
+                        CachedAsyncImage(url: URL(string: highResURL)) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
+                                    .opacity(0.35)
+                            default:
+                                CachedAsyncImage(url: URL(string: cachedThumbnailURL)) { thumbPhase in
+                                    switch thumbPhase {
+                                    case .success(let thumbImage):
+                                        thumbImage
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fill)
+                                            .frame(width: geo.size.width, height: geo.size.height)
+                                            .clipped()
+                                            .opacity(0.35)
+                                    default:
+                                        if let localImage = localImage {
+                                            Image(uiImage: localImage)
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fill)
+                                                .frame(width: geo.size.width, height: geo.size.height)
+                                                .clipped()
+                                                .opacity(0.35)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+
+                        // Full-screen fitted foreground artwork
+                        CachedAsyncImage(url: URL(string: highResURL)) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .shadow(color: .black.opacity(0.9), radius: 14)
+                            default:
+                                CachedAsyncImage(url: URL(string: cachedThumbnailURL)) { thumbPhase in
+                                    switch thumbPhase {
+                                    case .success(let thumbImage):
+                                        thumbImage
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fit)
+                                            .frame(width: geo.size.width, height: geo.size.height)
+                                            .shadow(color: .black.opacity(0.9), radius: 14)
+                                    default:
+                                        if let localImage = localImage {
+                                            Image(uiImage: localImage)
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fit)
+                                                .frame(width: geo.size.width, height: geo.size.height)
+                                                .shadow(color: .black.opacity(0.9), radius: 14)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                    } else if let localImage = localImage {
+                        Image(uiImage: localImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                            .opacity(0.35)
+
+                        Image(uiImage: localImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .shadow(color: .black.opacity(0.9), radius: 14)
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+    }
+
     private var airplayActiveOverlay: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -2026,6 +2159,12 @@ struct PlanktonPlayerView: View {
             if vm.isExternalPlaybackActive {
                 airplayActiveOverlay
             }
+            
+            // ── Buffer Image Overlay ──
+            bufferImageOverlay
+                .allowsHitTesting(false)
+                .opacity((!vm.hasRenderedVideo && !vm.isExternalPlaybackActive && vm.errorMessage == nil) ? 1 : 0)
+                .animation(.easeInOut(duration: 0.4), value: vm.hasRenderedVideo)
             
             // ── 2. Loading Indicator ──
             if vm.isBuffering && vm.errorMessage == nil {
@@ -2124,6 +2263,7 @@ struct PlanktonPlayerView: View {
         .gesture(
             DragGesture(minimumDistance: 25)
                 .onEnded { value in
+                    guard abs(value.translation.height) > abs(value.translation.width) else { return }
                     if value.translation.height < -40 && (vm.playlist.count > 1 || vm.isEpisode) {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                             showEpisodesDrawer = true
@@ -2146,6 +2286,12 @@ struct PlanktonPlayerView: View {
     private var episodeSwitchDrawer: some View {
         VStack(spacing: 0) {
             Spacer()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showEpisodesDrawer = false
+                    }
+                }
             
             VStack(alignment: .center, spacing: 8) {
                 HStack {
@@ -2161,6 +2307,16 @@ struct PlanktonPlayerView: View {
                         showEpisodesDrawer = false
                     }
                 }
+                .gesture(
+                    DragGesture(minimumDistance: 15)
+                        .onEnded { val in
+                            if val.translation.height > 20 {
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                    showEpisodesDrawer = false
+                                }
+                            }
+                        }
+                )
                 
                 // Header Row
                 HStack(alignment: .center, spacing: 10) {
@@ -2377,6 +2533,19 @@ struct PlanktonPlayerView: View {
             .padding(.top, 4)
             .padding(.bottom, 12)
             .glassEffect(in: .rect(cornerRadius: 16.0))
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 20)
+                    .onEnded { val in
+                        if val.translation.height > 30 && abs(val.translation.height) > abs(val.translation.width) {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                showEpisodesDrawer = false
+                            }
+                            if vm.controlsVisible {
+                                playerController?.resetAutoHideTimer()
+                            }
+                        }
+                    }
+            )
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
         }

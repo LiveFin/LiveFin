@@ -35,13 +35,11 @@ struct ProgramView: View {
     @StateObject private var recordingViewModel: ProgramRecordingViewModel
     @State private var showRecordingSheet = false
 
-    // Sports Stats Engine States (Temporarily removed, saving for 2.4.1)
-    /*
+    // Sports Stats Engine States
     @State private var detectedSportsQuery: MatchQuery?
     @State private var liveSportsScore: LiveGameScore?
     @State private var isPollingSports: Bool = false
     @State private var sportsPollTask: Task<Void, Never>?
-    */
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass: UserInterfaceSizeClass?
     #if os(iOS)
@@ -106,7 +104,7 @@ struct ProgramView: View {
                             
                             VStack(alignment: .leading, spacing: 14) {
                                 titleSection
-                                // sportsScoreCardSection (Temporarily removed, saving for 2.4.1)
+                                sportsScoreCardSection
                                 ratingRow
                                 channelRow
                                 actionButtons
@@ -179,7 +177,7 @@ struct ProgramView: View {
         .onAppear {
             viewModel.onAppear()
             recordingViewModel.checkPendingNotifications()
-            // startSportsTracking() (Temporarily removed, saving for 2.4.1)
+            startSportsTracking()
             
             #if os(iOS)
             // Handle if the view was just opened via deep link
@@ -192,11 +190,11 @@ struct ProgramView: View {
             #endif
         }
         .onDisappear {
-            // stopSportsTracking() (Temporarily removed, saving for 2.4.1)
+            stopSportsTracking()
         }
         .task(id: program.id) {
             await viewModel.load()
-            // startSportsTracking() (Temporarily removed, saving for 2.4.1)
+            startSportsTracking()
         }
     }
 
@@ -204,7 +202,7 @@ struct ProgramView: View {
         VStack(alignment: .leading, spacing: 20) {
             imageSection
             titleSection
-            // sportsScoreCardSection (Temporarily removed, saving for 2.4.1)
+            sportsScoreCardSection
             ratingRow
             channelRow
             actionButtons
@@ -217,8 +215,6 @@ struct ProgramView: View {
         .padding(.horizontal)
     }
 
-    // MARK: - Sports Tracking Engine (Temporarily removed, saving for 2.4.1)
-    /*
     // MARK: - Sports Tracking Engine
 
     private func startSportsTracking() {
@@ -416,8 +412,6 @@ struct ProgramView: View {
         }
         .frame(maxWidth: .infinity)
     }
-
-    */
 
     @ViewBuilder private var imageSection: some View {
         if program.isLikelyMovie && !viewModel.effectivePrimaryImageIsLandscape {

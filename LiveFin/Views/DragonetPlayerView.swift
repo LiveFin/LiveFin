@@ -505,11 +505,9 @@ func startPlayback() {
     }
 }
 
-// MARK: - Sports Tracking Engine (Temporarily removed, saving for 2.4.1)
+// MARK: - Sports Tracking Engine
 
 func refreshSportsTracking() {
-    // Temporarily disabled for now, saving for 2.4.1
-    /*
     sportsStatsTask?.cancel()
 
     let title = program?.name ?? appState.currentProgramTitle
@@ -559,7 +557,6 @@ func refreshSportsTracking() {
             try? await Task.sleep(nanoseconds: intervalSeconds * 1_000_000_000)
         }
     }
-    */
 }
 
 func stopSportsStatsTracking() {
@@ -1082,8 +1079,10 @@ struct DragonetPlayerView: View {
 @State private var playerController: DragonetPlayerController?
 
 @State private var showMultiView = false
+@State private var pendingFullScreenMultiView = false
 @State private var showAddChannelSheet = false
 @State private var showChannelDrawer = false
+@State private var channelDrawerDismissTask: Task<Void, Never>?
 @State private var showStatsSidebar = false
 @State private var availableChannels: [LiveTvChannelDto] = []
 @State private var channelPrograms: [String: JFProgram] = [:]
@@ -1167,22 +1166,30 @@ var effectiveProgram: JFProgram? {
                 RecordingConfigurationView(viewModel: ProgramRecordingViewModel(program: p, appState: appState))
             }
         }
-        .sheet(isPresented: $showAddChannelSheet) {
+        .sheet(isPresented: $showAddChannelSheet, onDismiss: {
+            if self.pendingFullScreenMultiView {
+                self.pendingFullScreenMultiView = false
+                self.isTransitioningToMultiView = true
+                self.showMultiView = true
+            }
+        }) {
             let activeIds = multiVM?.activeStreams.compactMap { $0.channel?.id } ?? [vm.channel?.id].compactMap { $0 }
             MultiViewChannelPickerView(appState: appState, activeChannelIds: activeIds) { url, channel, program in
+                let resolvedProgram = program ?? channel.flatMap { channelPrograms[$0.id] }
                 if self.multiVM == nil {
                     let manager = DragonetMultiViewModel(appState: appState)
                     manager.adoptStream(self.vm)
                     self.multiVM = manager
                 }
-                self.multiVM?.addStream(url: url, channel: channel, program: program)
+                self.multiVM?.addStream(url: url, channel: channel, program: resolvedProgram)
                 
                 // In tabletop mode, adding a channel stays inside the split view and does not take up the full screen
                 let inTabletop = UIDevice.isiPhoneDuo && isPartiallyFolded
                 if !inTabletop && !isPartiallyFolded {
-                    self.showMultiView = true
+                    self.pendingFullScreenMultiView = true
                 }
             }
+            .id(activeIds.joined(separator: ","))
         }
         .onChange(of: multiVM?.shouldDismiss) { _, should in
             if should == true {
@@ -1253,6 +1260,7 @@ var effectiveProgram: JFProgram? {
             }
         }
         .onDisappear {
+            cancelChannelDrawerDismissTimer()
             if !isTransitioningToMultiView {
                 AppDelegate.orientationLock = .portrait
                 if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
@@ -1263,6 +1271,17 @@ var effectiveProgram: JFProgram? {
                 vm.explicitCleanup()
             }
         }
+        .onChange(of: showChannelDrawer) { _, isShown in
+            if isShown {
+                playerController?.cancelTimer()
+                resetChannelDrawerDismissTimer()
+            } else {
+                cancelChannelDrawerDismissTimer()
+                if vm.controlsVisible && !showStatsSidebar {
+                    playerController?.resetAutoHideTimer()
+                }
+            }
+        }
         .onChange(of: vm.controlsVisible) { _, visible in
             if visible && !showChannelDrawer && !showStatsSidebar {
                 playerController?.resetAutoHideTimer()
@@ -1270,6 +1289,23 @@ var effectiveProgram: JFProgram? {
                 playerController?.cancelTimer()
             }
         }
+    }
+
+    private func resetChannelDrawerDismissTimer() {
+        channelDrawerDismissTask?.cancel()
+        guard showChannelDrawer else { return }
+        channelDrawerDismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard !Task.isCancelled, showChannelDrawer else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                showChannelDrawer = false
+            }
+        }
+    }
+
+    private func cancelChannelDrawerDismissTimer() {
+        channelDrawerDismissTask?.cancel()
+        channelDrawerDismissTask = nil
     }
 
     // MARK: - iPhone Duo Tabletop Panes
@@ -1375,14 +1411,12 @@ var effectiveProgram: JFProgram? {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // Sports stats sidebar (Temporarily removed, saving for 2.4.1)
-                /*
+                // Sports stats sidebar
                 if showStatsSidebar {
                     statsSidebarView
                         .zIndex(5)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
-                */
             }
         }
     }
@@ -1391,7 +1425,9 @@ var effectiveProgram: JFProgram? {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if isTabletopMultiViewActive, let manager = multiVM {
+            if showMultiView || pendingFullScreenMultiView {
+                Color.black.ignoresSafeArea()
+            } else if isTabletopMultiViewActive, let manager = multiVM {
                 DragonetMultiView(multiVM: manager)
                     .environmentObject(appState)
             } else {
@@ -1426,19 +1462,18 @@ var effectiveProgram: JFProgram? {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // Sports stats sidebar (Temporarily removed, saving for 2.4.1)
-                /*
+                // Sports stats sidebar
                 if showStatsSidebar {
                     statsSidebarView
                         .zIndex(5)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
-                */
             }
         }
         .gesture(
             DragGesture(minimumDistance: 25)
                 .onEnded { value in
+                    guard abs(value.translation.height) > abs(value.translation.width) else { return }
                     if value.translation.height < -40 {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                             showChannelDrawer = true
@@ -1461,6 +1496,12 @@ var effectiveProgram: JFProgram? {
 private var channelSwitchDrawer: some View {
     VStack(spacing: 0) {
         Spacer()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    showChannelDrawer = false
+                }
+            }
         
         VStack(alignment: .center, spacing: 8) {
             HStack {
@@ -1476,6 +1517,16 @@ private var channelSwitchDrawer: some View {
                     showChannelDrawer = false
                 }
             }
+            .gesture(
+                DragGesture(minimumDistance: 15)
+                    .onEnded { val in
+                        if val.translation.height > 20 {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                showChannelDrawer = false
+                            }
+                        }
+                    }
+            )
             
             Text("Quick Switch")
                 .font(.subheadline.weight(.semibold))
@@ -1557,9 +1608,16 @@ private var channelSwitchDrawer: some View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 2)
+                    .frame(height: 84)
+                    .background(DragonetHorizontalScrollLock())
                 }
-                .frame(height: 90)
+                .frame(height: 88)
+                .contentMargins(.vertical, 0, for: .scrollContent)
+                .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                .ignoresSafeArea()
+                .onScrollPhaseChange { _, _ in
+                    resetChannelDrawerDismissTimer()
+                }
                 .onAppear {
                     if let currentId = vm.channel?.id {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -1580,6 +1638,19 @@ private var channelSwitchDrawer: some View {
         .padding(.top, 4)
         .padding(.bottom, 12)
         .glassEffect(in: .rect(cornerRadius: 16.0))
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 20)
+                .onEnded { val in
+                    if val.translation.height > 30 && abs(val.translation.height) > abs(val.translation.width) {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            showChannelDrawer = false
+                        }
+                        if vm.controlsVisible && !showStatsSidebar {
+                            playerController?.resetAutoHideTimer()
+                        }
+                    }
+                }
+        )
         .padding(.horizontal, 20)
         .padding(.bottom, 12)
     }
@@ -1718,53 +1789,102 @@ private func fetchAiringPrograms() async {
 // MARK: - Loading Overlays
 
 private var bufferImageOverlay: some View {
-    ZStack {
-        Color.black.ignoresSafeArea()
-        
-        let effectiveProg = vm.program ?? channelPrograms[vm.channel?.id ?? ""]
-        let targetId = effectiveProg?.id ?? appState.currentProgramId ?? vm.channel?.id
-        
-        if let targetId = targetId {
+    GeometryReader { geo in
+        ZStack {
+            Color.black
+
+            let effectiveProg = vm.program ?? channelPrograms[vm.channel?.id ?? ""]
+            let progId = effectiveProg?.id ?? appState.currentProgramId
+            let targetId = progId ?? vm.channel?.id
             let server = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
-            
-            let cachedThumbnailURL = "\(server)/Items/\(targetId)/Images/Primary?api_key=\(appState.accessToken)&maxWidth=500&quality=80"
-            let highResBackdropURL = "\(server)/Items/\(targetId)/Images/Primary?api_key=\(appState.accessToken)&maxWidth=1280&quality=85"
-            
-            ZStack {
-                CachedAsyncImage(url: URL(string: cachedThumbnailURL)) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                    default:
-                        EmptyView()
-                    }
-                }
-                
+            let token = !appState.accessToken.isEmpty ? appState.accessToken : appState.apiKey
+
+            if let targetId = targetId, !server.isEmpty {
+                let cachedThumbnailURL = "\(server)/Items/\(targetId)/Images/Primary?api_key=\(token)&maxWidth=500&quality=80"
+                let highResBackdropURL = "\(server)/Items/\(targetId)/Images/Primary?api_key=\(token)&maxWidth=1920&quality=85"
+
+                // Dimmed full-screen backdrop
                 CachedAsyncImage(url: URL(string: highResBackdropURL)) { phase in
                     switch phase {
                     case .success(let image):
                         image
                             .resizable()
-                            .aspectRatio(contentMode: .fit)
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                            .opacity(0.35)
                     default:
-                        if let cid = vm.channel?.id {
-                            ChannelImageView(
-                                baseUrl: appState.serverURL,
-                                apiKey: appState.accessToken,
-                                channelId: cid
-                            )
-                            .frame(maxWidth: 240, maxHeight: 240)
-                            .aspectRatio(contentMode: .fit)
+                        CachedAsyncImage(url: URL(string: cachedThumbnailURL)) { thumbPhase in
+                            switch thumbPhase {
+                            case .success(let thumbImage):
+                                thumbImage
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
+                                    .opacity(0.35)
+                            default:
+                                EmptyView()
+                            }
                         }
                     }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
+
+                // Full-screen fitted Program Image if available, otherwise Channel Logo
+                if let progId = progId {
+                    let progHighResURL = "\(server)/Items/\(progId)/Images/Primary?api_key=\(token)&maxWidth=1920&quality=85"
+                    let progThumbURL = "\(server)/Items/\(progId)/Images/Primary?api_key=\(token)&maxWidth=500&quality=80"
+                    CachedAsyncImage(url: URL(string: progHighResURL)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .shadow(color: .black.opacity(0.9), radius: 14)
+                        case .empty:
+                            CachedAsyncImage(url: URL(string: progThumbURL)) { thumbPhase in
+                                switch thumbPhase {
+                                case .success(let thumbImage):
+                                    thumbImage
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fit)
+                                        .frame(width: geo.size.width, height: geo.size.height)
+                                        .shadow(color: .black.opacity(0.9), radius: 14)
+                                default:
+                                    channelLogoFallback
+                                }
+                            }
+                        case .failure:
+                            channelLogoFallback
+                        @unknown default:
+                            channelLogoFallback
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                } else {
+                    channelLogoFallback
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea()
-            .opacity(0.35)
         }
+        .frame(width: geo.size.width, height: geo.size.height)
+        .clipped()
+    }
+    .ignoresSafeArea()
+}
+
+@ViewBuilder
+private var channelLogoFallback: some View {
+    if let cid = vm.channel?.id {
+        ChannelImageView(
+            baseUrl: appState.serverURL,
+            apiKey: !appState.accessToken.isEmpty ? appState.accessToken : appState.apiKey,
+            channelId: cid
+        )
+        .frame(maxWidth: 160, maxHeight: 160)
+        .aspectRatio(contentMode: .fit)
+        .shadow(color: .black.opacity(0.9), radius: 14)
     }
 }
 
@@ -1946,12 +2066,10 @@ private var landscapeOverlay: some View {
                 Spacer()
             }
 
-            // Sports Stats Liquid Glass Trigger (Bottom-Right) (Temporarily removed, saving for 2.4.1)
-            /*
+            // Sports Stats Liquid Glass Trigger (Bottom-Right)
             if vm.isSportsProgram && vm.detectedMatchQuery != nil {
                 liquidGlassStatsButton
             }
-            */
         }
         .padding(.horizontal, 40)
         .padding(.bottom, 16)
@@ -1971,8 +2089,6 @@ private var landscapeOverlay: some View {
     .ignoresSafeArea()
 }
 
-// MARK: - Liquid Glass Bottom-Right Stats Button (Temporarily removed, saving for 2.4.1)
-/*
 // MARK: - Liquid Glass Bottom-Right Stats Button
 
 private var liquidGlassStatsButton: some View {
@@ -2060,22 +2176,8 @@ private var liquidGlassStatsButton: some View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(
-            Capsule()
-                .fill(Color.white.opacity(0.08))
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            LinearGradient(
-                                colors: [.white.opacity(0.55), .white.opacity(0.12), .clear],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1
-                        )
-                )
-        )
+        .glassEffect(in: Capsule())
+        .environment(\.colorScheme, .dark)
         .shadow(color: .black.opacity(0.4), radius: 10, x: 0, y: 4)
     }
     .accessibilityLabel("Sports Game Stats and Scoreboard")
@@ -2111,10 +2213,8 @@ private var statsSidebarView: some View {
             }
         }
         .frame(width: 360)
-        .background(
-            Color.black.opacity(0.85)
-                .background(.ultraThinMaterial)
-        )
+        .glassEffect(in: Rectangle())
+        .environment(\.colorScheme, .dark)
         .overlay(
             Rectangle()
                 .fill(Color.white.opacity(0.12))
@@ -2182,15 +2282,7 @@ private func teamScoreColumn(logoURL: URL?, rank: Int?, name: String, record: St
     .frame(maxWidth: .infinity)
 }
 
-@ViewBuilder
-private func cardBackgroundView(cornerRadius: CGFloat = 14, opacity: Double = 0.04) -> some View {
-    RoundedRectangle(cornerRadius: cornerRadius)
-        .fill(Color.white.opacity(opacity))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius)
-                .stroke(Color.white.opacity(opacity * 2.0), lineWidth: 1)
-        )
-}
+
 
 @ViewBuilder
 private func statsStatusBanner(_ score: LiveGameScore) -> some View {
@@ -2272,7 +2364,7 @@ private func statsPrimaryScoreCard(_ score: LiveGameScore) -> some View {
         }
     }
     .padding(18)
-    .background(cardBackgroundView(cornerRadius: 16, opacity: 0.06))
+    .glassEffect(in: .rect(cornerRadius: 16))
 }
 
 @ViewBuilder
@@ -2354,7 +2446,7 @@ private func statsLineScoresView(_ score: LiveGameScore) -> some View {
         homeRow
     }
     .padding(16)
-    .background(cardBackgroundView(cornerRadius: 14, opacity: 0.04))
+    .glassEffect(in: .rect(cornerRadius: 14))
 }
 
 @ViewBuilder
@@ -2397,7 +2489,7 @@ private func statsMatchupDetailsView(_ score: LiveGameScore) -> some View {
         }
     }
     .padding(16)
-    .background(cardBackgroundView(cornerRadius: 14, opacity: 0.04))
+    .glassEffect(in: .rect(cornerRadius: 14))
 }
 
 private var statsLoadingView: some View {
@@ -2438,8 +2530,6 @@ private func teamLogoImage(url: URL?, size: CGFloat) -> some View {
             .frame(width: size, height: size)
     }
 }
-
-*/
 
 // MARK: - Buttons
 
@@ -2653,6 +2743,60 @@ struct DragonetRecordingButtons: View {
     }
 }
 
+
+// MARK: - Horizontal Scroll Lock
+
+private struct DragonetHorizontalScrollLock: UIViewRepresentable {
+    func makeUIView(context: Context) -> ScrollLockProbeView {
+        ScrollLockProbeView()
+    }
+
+    func updateUIView(_ uiView: ScrollLockProbeView, context: Context) {
+        uiView.configureEnclosingScrollView()
+    }
+
+    final class ScrollLockProbeView: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            configureEnclosingScrollView()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            configureEnclosingScrollView()
+        }
+
+        func configureEnclosingScrollView() {
+            var current: UIView? = superview
+            while let view = current {
+                if let scrollView = view as? UIScrollView {
+                    scrollView.alwaysBounceVertical = false
+                    scrollView.showsVerticalScrollIndicator = false
+                    scrollView.contentInsetAdjustmentBehavior = .never
+                    if scrollView.contentInset.top != 0 || scrollView.contentInset.bottom != 0 {
+                        scrollView.contentInset.top = 0
+                        scrollView.contentInset.bottom = 0
+                    }
+                    if scrollView.contentOffset.y != 0 {
+                        scrollView.contentOffset.y = 0
+                    }
+                    break
+                }
+                current = view.superview
+            }
+        }
+    }
+}
 
 // MARK: - View Modifiers
 

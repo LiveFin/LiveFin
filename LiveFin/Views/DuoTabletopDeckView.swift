@@ -274,8 +274,7 @@ struct DragonetTabletopDeckView: View {
                 }
                 .buttonStyle(TabletopCardButtonStyle(cornerRadius: 12))
                 
-                // 3. Sports Stats Button (Temporarily removed, saving for 2.4.1)
-                /*
+                // 3. Sports Stats Button
                 if vm.isSportsProgram || vm.detectedMatchQuery != nil {
                     Button {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
@@ -294,7 +293,6 @@ struct DragonetTabletopDeckView: View {
                     }
                     .buttonStyle(TabletopCardButtonStyle(cornerRadius: 12, isSelected: showStatsSidebar, accentColor: .green))
                 }
-                */
                 
                 // 4. Record Button
                 Button {
@@ -695,8 +693,7 @@ struct DragonetTabletopMultiViewDeckView: View {
                         .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 0.6))
                 )
                 
-                // Sports score pill (Temporarily removed, saving for 2.4.1)
-                /*
+                // Sports score pill
                 if let score = streamVM.liveGameScore {
                     HStack(spacing: 4) {
                         Circle().fill(Color.red).frame(width: 5, height: 5)
@@ -708,7 +705,6 @@ struct DragonetTabletopMultiViewDeckView: View {
                     .padding(.vertical, 3)
                     .background(Capsule().fill(Color.black.opacity(0.8)))
                 }
-                */
                 
                 Spacer()
                 

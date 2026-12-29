@@ -73,15 +73,119 @@ struct PlanktonVTTCue: Identifiable, Hashable {
 struct PlanktonVideoPlayer: UIViewRepresentable {
     let player: AVPlayer
     var canBecomeFocused: Bool = false
+    var onSelectPress: (() -> Void)? = nil
+    var onPiPStatusChanged: ((Bool) -> Void)? = nil
+    var onRequestPiP: Binding<Bool>? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
 
     func makeUIView(context: Context) -> PlanktonPlayerUIView {
         let view = PlanktonPlayerUIView()
         view.player = player
+        context.coordinator.setupPiP(layer: view.playerLayer)
+        
+        let selectTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        selectTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.select.rawValue)]
+        selectTap.cancelsTouchesInView = false
+        view.addGestureRecognizer(selectTap)
+        
+        let touchTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        touchTap.cancelsTouchesInView = false
+        view.addGestureRecognizer(touchTap)
+        
         return view
     }
 
     func updateUIView(_ uiView: PlanktonPlayerUIView, context: Context) {
         uiView.player = player
+        context.coordinator.parent = self
+        context.coordinator.setupPiP(layer: uiView.playerLayer)
+        
+        if let req = onRequestPiP?.wrappedValue, req {
+            DispatchQueue.main.async {
+                self.onRequestPiP?.wrappedValue = false
+                context.coordinator.startPiP()
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, AVPictureInPictureControllerDelegate {
+        var parent: PlanktonVideoPlayer
+        var pipController: AVPictureInPictureController?
+        private var resignActiveObserver: NSObjectProtocol?
+        private var isPiPActive = false
+
+        init(_ parent: PlanktonVideoPlayer) {
+            self.parent = parent
+            super.init()
+            resignActiveObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self else { return }
+                if self.parent.player.timeControlStatus == .playing && !self.isPiPActive {
+                    self.startPiP()
+                }
+            }
+        }
+
+        deinit {
+            if let obs = resignActiveObserver {
+                NotificationCenter.default.removeObserver(obs)
+            }
+        }
+
+        func setupPiP(layer: AVPlayerLayer) {
+            guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+            if pipController == nil || pipController?.playerLayer !== layer {
+                pipController = AVPictureInPictureController(playerLayer: layer)
+                pipController?.delegate = self
+                #if os(iOS)
+                pipController?.canStartPictureInPictureAutomaticallyFromInline = true
+                #endif
+            }
+        }
+
+        func startPiP() {
+            guard let pip = pipController, pip.isPictureInPicturePossible else { return }
+            pip.startPictureInPicture()
+        }
+
+        @objc func handleTap() {
+            parent.onSelectPress?()
+        }
+
+        // MARK: - AVPictureInPictureControllerDelegate
+        func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+            isPiPActive = true
+            parent.onPiPStatusChanged?(true)
+        }
+
+        func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+            isPiPActive = true
+            parent.onPiPStatusChanged?(true)
+        }
+
+        func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+            isPiPActive = false
+            parent.onPiPStatusChanged?(false)
+            if UIApplication.shared.applicationState == .background {
+                parent.player.pause()
+            }
+        }
+
+        func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+            print("Native PiP failed: \(error.localizedDescription)")
+            isPiPActive = false
+            parent.onPiPStatusChanged?(false)
+        }
+
+        func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+            completionHandler(true)
+        }
     }
 }
 
@@ -97,7 +201,7 @@ class PlanktonPlayerUIView: UIView {
     }
 
     override class var layerClass: AnyClass { AVPlayerLayer.self }
-    private var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 
     override var canBecomeFocused: Bool { false }
 }
@@ -107,7 +211,15 @@ enum PlanktonFocusTarget: Hashable {
     case playPause
     case captions
     case episodes
+    case pip
     case scrubber
+}
+
+enum PlanktonSettingsFocusTarget: Hashable {
+    case close
+    case captionsOff
+    case caption(Int)
+    case audio(Int)
 }
 
 // MARK: - TVPlanktonPlayerView
@@ -130,8 +242,11 @@ struct TVPlanktonPlayerView: View {
     @State private var controlsVisible = true
     @State private var showSettingsPanel = false
     @State private var showEpisodes = false
+    @State private var onRequestPiP = false
+    @State private var isNativePiPActive = false
     @State private var hideControlsTask: Task<Void, Never>?
     @FocusState private var focusedTarget: PlanktonFocusTarget?
+    @FocusState private var focusedSettingsTarget: PlanktonSettingsFocusTarget?
 
     @State private var episodes: [JFItemDto] = []
 
@@ -182,16 +297,28 @@ struct TVPlanktonPlayerView: View {
             Color.black.ignoresSafeArea()
 
             if let player = player {
-                PlanktonVideoPlayer(player: player)
-                    .ignoresSafeArea()
+                PlanktonVideoPlayer(
+                    player: player,
+                    onSelectPress: {
+                        if !controlsVisible && !showSettingsPanel && !showEpisodes {
+                            showControls()
+                        }
+                    },
+                    onPiPStatusChanged: { isActive in
+                        isNativePiPActive = isActive
+                    },
+                    onRequestPiP: $onRequestPiP
+                )
+                .ignoresSafeArea()
 
                 // Invisible background interaction button active when controls are hidden
                 Button(action: {
                     showControls()
                 }) {
-                    Color.clear
+                    Rectangle()
+                        .fill(Color.black.opacity(0.001))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TVClearButtonStyle())
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .focused($focusedTarget, equals: .background)
                 .onMoveCommand { _ in
@@ -199,10 +326,15 @@ struct TVPlanktonPlayerView: View {
                 }
                 .opacity(controlsVisible || showSettingsPanel || showEpisodes ? 0 : 1)
                 .allowsHitTesting(!controlsVisible && !showSettingsPanel && !showEpisodes)
+                .disabled(controlsVisible || showSettingsPanel || showEpisodes)
 
                 if isBuffering && errorMessage == nil {
+                    bufferImageOverlay
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                    
                     ProgressView()
-                        .scaleEffect(2.0)
+                        .scaleEffect(2.2)
                         .tint(.white)
                 }
 
@@ -210,12 +342,12 @@ struct TVPlanktonPlayerView: View {
                     VStack {
                         Spacer()
                         Text(currentSubtitleText)
-                            .font(.title3.bold())
+                            .font(.system(size: 34, weight: .bold))
                             .foregroundColor(.white)
                             .multilineTextAlignment(.center)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(Color.black.opacity(0.75))
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 12)
+                            .background(Color.black.opacity(0.8))
                             .cornerRadius(8)
                             .padding(.bottom, controlsVisible ? 260 : 80)
                     }
@@ -223,8 +355,9 @@ struct TVPlanktonPlayerView: View {
                 }
 
                 overlayControls
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
+                    .opacity(controlsVisible && !showSettingsPanel && !showEpisodes ? 1 : 0)
+                    .allowsHitTesting(controlsVisible && !showSettingsPanel && !showEpisodes)
+                    .disabled(!controlsVisible || showSettingsPanel || showEpisodes)
                     .animation(.easeInOut(duration: 0.25), value: controlsVisible)
 
                 if showSettingsPanel {
@@ -242,6 +375,17 @@ struct TVPlanktonPlayerView: View {
                 loadingStateView
             }
         }
+        .onTapGesture {
+            if !controlsVisible && !showSettingsPanel && !showEpisodes {
+                showControls()
+            }
+        }
+        .onMoveCommand { _ in
+            if !controlsVisible && !showSettingsPanel && !showEpisodes {
+                showControls()
+            }
+        }
+        .defaultFocus($focusedTarget, .playPause)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .onExitCommand {
@@ -249,7 +393,9 @@ struct TVPlanktonPlayerView: View {
         }
         .onPlayPauseCommand {
             togglePlay()
-            showControls()
+            if !showSettingsPanel && !showEpisodes {
+                showControls()
+            }
         }
         .onChange(of: focusedTarget) { _, newTarget in
             if controlsVisible && newTarget != nil && newTarget != .background {
@@ -266,6 +412,9 @@ struct TVPlanktonPlayerView: View {
         }
         .task { await setupPlayer() }
         .onDisappear {
+            if isNativePiPActive {
+                return
+            }
             detachTimeObserver()
             detachEndObserver()
             player?.pause()
@@ -293,10 +442,38 @@ struct TVPlanktonPlayerView: View {
         resetHideTimer()
     }
 
+    private func openSettingsPanel() {
+        hideControlsTask?.cancel()
+        focusedTarget = nil
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+            controlsVisible = false
+            showSettingsPanel = true
+        }
+        focusInitialSettingsTarget()
+    }
+
+    private func closeSettingsPanel() {
+        focusedSettingsTarget = nil
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+            showSettingsPanel = false
+            controlsVisible = true
+        }
+        focusedTarget = .captions
+        resetHideTimer()
+    }
+
+    private func focusInitialSettingsTarget() {
+        if let selectedSubtitleTrack,
+           let idx = availableSubtitleTracks.firstIndex(of: selectedSubtitleTrack) {
+            focusedSettingsTarget = .caption(idx)
+        } else {
+            focusedSettingsTarget = .captionsOff
+        }
+    }
+
     private func handleBackExit() {
         if showSettingsPanel {
-            withAnimation(.spring()) { showSettingsPanel = false }
-            showControls()
+            closeSettingsPanel()
             return
         }
         if showEpisodes {
@@ -315,14 +492,14 @@ struct TVPlanktonPlayerView: View {
                 HStack(alignment: .center, spacing: 28) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(activeItem?.SeriesName ?? activeItem?.Name ?? "")
-                            .font(.title2.bold())
+                            .font(.system(size: 36, weight: .bold))
                             .foregroundColor(.white)
                             .lineLimit(2)
                             .shadow(radius: 4)
 
                         if activeItem?.Type == "Episode" {
                             Text(activeItem?.Name ?? "")
-                                .font(.subheadline)
+                                .font(.system(size: 24, weight: .medium))
                                 .foregroundColor(.white.opacity(0.75))
                                 .lineLimit(2)
                                 .shadow(radius: 4)
@@ -344,12 +521,7 @@ struct TVPlanktonPlayerView: View {
                     .focused($focusedTarget, equals: .playPause)
 
                     Button(action: {
-                        withAnimation(.spring()) {
-                            showSettingsPanel = true
-                            controlsVisible = false
-                            focusedTarget = nil
-                        }
-                        hideControlsTask?.cancel()
+                        openSettingsPanel()
                     }) {
                         Image(systemName: (selectedSubtitleTrack != nil) ? "captions.bubble.fill" : "captions.bubble")
                             .font(.system(size: 24))
@@ -366,12 +538,25 @@ struct TVPlanktonPlayerView: View {
                             hideControlsTask?.cancel()
                         }) {
                             Label("Episodes", systemImage: "list.bullet.rectangle")
-                                .font(.callout.bold())
+                                .font(.system(size: 22, weight: .semibold))
                                 .padding(.horizontal, 14)
                                 .frame(height: 54)
                         }
                         .buttonStyle(.card)
                         .focused($focusedTarget, equals: .episodes)
+                    }
+
+                    if AVPictureInPictureController.isPictureInPictureSupported() {
+                        Button(action: {
+                            onRequestPiP = true
+                            resetHideTimer()
+                        }) {
+                            Image(systemName: "pip.enter")
+                                .font(.system(size: 24))
+                                .frame(width: 54, height: 54)
+                        }
+                        .buttonStyle(.card)
+                        .focused($focusedTarget, equals: .pip)
                     }
                 }
 
@@ -415,11 +600,11 @@ struct TVPlanktonPlayerView: View {
 
             HStack {
                 Text(formatted(scrubPreviewSeconds ?? currentSeconds))
-                    .font(.caption)
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundColor(.white.opacity(0.75))
                 Spacer()
                 Text(formatted(durationSeconds))
-                    .font(.caption)
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundColor(.white.opacity(0.75))
             }
         }
@@ -469,127 +654,221 @@ struct TVPlanktonPlayerView: View {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
+    private func formattedStreamTitle(_ track: PlanktonMediaStream, fallbackPrefix: String, index: Int, total: Int) -> String {
+        let name = track.safeDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty || name.lowercased() == "unknown track" || name.lowercased() == "unknown" || name.lowercased() == "und" {
+            return total <= 1 ? fallbackPrefix : "\(fallbackPrefix) \(index + 1)"
+        }
+        return name
+    }
+
+    private func streamBadges(for track: PlanktonMediaStream) -> [String] {
+        var badges: [String] = []
+        if let codec = track.Codec?.trimmingCharacters(in: .whitespacesAndNewlines), !codec.isEmpty {
+            badges.append(codec.uppercased())
+        }
+        if track.IsForced == true {
+            badges.append("FORCED")
+        } else if track.IsDefault == true {
+            badges.append("DEFAULT")
+        }
+        if track.IsExternal == true {
+            badges.append("EXT")
+        }
+        return badges
+    }
+
+    private var activeAudioSummary: String {
+        if let selectedAudioTrack,
+           let idx = availableAudioTracks.firstIndex(of: selectedAudioTrack) {
+            return formattedStreamTitle(selectedAudioTrack, fallbackPrefix: "Primary Audio", index: idx, total: availableAudioTracks.count)
+        }
+        if let first = availableAudioTracks.first {
+            return formattedStreamTitle(first, fallbackPrefix: "Primary Audio", index: 0, total: availableAudioTracks.count)
+        }
+        return "System Audio"
+    }
+
+    private var activeCaptionsSummary: String {
+        if let selectedSubtitleTrack,
+           let idx = availableSubtitleTracks.firstIndex(of: selectedSubtitleTrack) {
+            return formattedStreamTitle(selectedSubtitleTrack, fallbackPrefix: "Subtitles", index: idx, total: availableSubtitleTracks.count)
+        }
+        return "Captions Off"
+    }
+
     private var settingsPanel: some View {
-        HStack {
-            Spacer()
-            VStack(alignment: .leading, spacing: 30) {
-                HStack {
-                    Label("Playback Settings", systemImage: "slider.horizontal.3")
-                        .font(.title2.bold())
-                        .foregroundColor(.white)
-                    Spacer()
-                    Button(action: {
-                        withAnimation(.spring()) { showSettingsPanel = false }
-                        showControls()
-                    }) {
-                        Image(systemName: "xmark")
-                            .frame(width: 44, height: 44)
+        ZStack(alignment: .trailing) {
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.06),
+                    Color.black.opacity(0.32),
+                    Color.black.opacity(0.70)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
+            VStack(alignment: .leading, spacing: 0) {
+                GlassEffectContainer(spacing: 12) {
+                    HStack(alignment: .center, spacing: 14) {
+                        ZStack {
+                            Image(systemName: selectedSubtitleTrack != nil ? "captions.bubble.fill" : "speaker.wave.2.fill")
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundStyle(TVQuickSwitchPalette.electricBlueBright)
+                        }
+                        .frame(width: 44, height: 44)
+                        .glassEffect(.clear, in: .circle)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Audio & Captions")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+
+                            Text("\(activeAudioSummary) • \(activeCaptionsSummary)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.72))
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 12)
+
+                        Button(action: {
+                            closeSettingsPanel()
+                        }) {
+                            Label("Close", systemImage: "xmark")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .focused($focusedSettingsTarget, equals: .close)
                     }
-                    .buttonStyle(.card)
+                    .frame(maxWidth: .infinity)
+                    .focusSection()
                 }
+                .padding(.horizontal, 28)
+                .padding(.top, 26)
+                .padding(.bottom, 20)
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.14))
+                    .frame(height: 1)
+                    .padding(.horizontal, 28)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 40) {
-                        // Audio Section
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Audio Tracks")
-                                .font(.headline)
-                                .foregroundColor(.white.opacity(0.6))
-                                .padding(.leading, 20)
+                    VStack(alignment: .leading, spacing: 26) {
+                        // Captions & Subtitles Section
+                        VStack(alignment: .leading, spacing: 12) {
+                            TVSettingsSectionHeader(
+                                title: "Captions & Subtitles",
+                                icon: "captions.bubble.fill",
+                                statusText: selectedSubtitleTrack == nil ? "Off" : "On"
+                            )
 
-                            if availableAudioTracks.count < 2 {
-                                Text("Default System Audio")
-                                    .font(.body)
-                                    .foregroundColor(.gray)
-                                    .padding(.leading, 20)
-                            } else {
-                                VStack(spacing: 8) {
-                                    ForEach(availableAudioTracks, id: \.self) { track in
-                                        let isSelected = selectedAudioTrack == track
-                                        Button(action: {
-                                            selectAudioTrack(track)
-                                            resetHideTimer()
-                                        }) {
-                                            HStack {
-                                                Text(track.safeDisplayName)
-                                                    .foregroundColor(.white)
-                                                Spacer()
-                                                if isSelected {
-                                                    Image(systemName: "checkmark")
-                                                        .foregroundColor(.blue)
-                                                        .bold()
-                                                }
-                                            }
-                                            .padding(.horizontal, 20)
-                                            .frame(height: 50)
-                                        }
-                                        .buttonStyle(.card)
-                                    }
+                            let isOffSelected = (selectedSubtitleTrack == nil)
+                            TVSettingsTrackOptionButton(
+                                title: "Off",
+                                subtitle: availableSubtitleTracks.isEmpty ? "No subtitle tracks available" : "Hide captions and subtitles",
+                                icon: "captions.bubble",
+                                badges: [],
+                                isSelected: isOffSelected
+                            ) {
+                                selectSubtitleTrack(nil)
+                            }
+                            .focused($focusedSettingsTarget, equals: .captionsOff)
+
+                            ForEach(Array(availableSubtitleTracks.enumerated()), id: \.offset) { index, track in
+                                let isSelected = (selectedSubtitleTrack == track)
+                                TVSettingsTrackOptionButton(
+                                    title: formattedStreamTitle(track, fallbackPrefix: "Subtitles", index: index, total: availableSubtitleTracks.count),
+                                    subtitle: track.IsExternal == true ? "External subtitle stream" : "Embedded subtitle stream",
+                                    icon: "captions.bubble.fill",
+                                    badges: streamBadges(for: track),
+                                    isSelected: isSelected
+                                ) {
+                                    selectSubtitleTrack(track)
                                 }
+                                .focused($focusedSettingsTarget, equals: .caption(index))
                             }
                         }
 
-                        // Subtitles Section
-                        VStack(alignment: .leading, spacing: 16) {
-                            Text("Captions / Subtitles")
-                                .font(.headline)
-                                .foregroundColor(.white.opacity(0.6))
-                                .padding(.leading, 20)
+                        // Audio Section
+                        VStack(alignment: .leading, spacing: 12) {
+                            TVSettingsSectionHeader(
+                                title: "Audio",
+                                icon: "speaker.wave.2.fill",
+                                statusText: availableAudioTracks.count > 1 ? "\(availableAudioTracks.count) Tracks" : "Active"
+                            )
 
-                            VStack(spacing: 8) {
-                                let isOffSelected = selectedSubtitleTrack == nil
-                                Button(action: {
-                                    selectSubtitleTrack(nil)
-                                    resetHideTimer()
-                                }) {
-                                    HStack {
-                                        Text("Off")
-                                            .foregroundColor(.white)
-                                        Spacer()
-                                        if isOffSelected {
-                                            Image(systemName: "checkmark")
-                                                .foregroundColor(.blue)
-                                                .bold()
-                                        }
+                            if availableAudioTracks.isEmpty {
+                                TVSettingsStaticInfoRow(
+                                    title: "Default System Audio",
+                                    subtitle: "Primary media audio track",
+                                    icon: "waveform",
+                                    badge: "ACTIVE"
+                                )
+                            } else if availableAudioTracks.count == 1, let singleTrack = availableAudioTracks.first {
+                                TVSettingsStaticInfoRow(
+                                    title: formattedStreamTitle(singleTrack, fallbackPrefix: "Primary Audio", index: 0, total: 1),
+                                    subtitle: "Primary media audio track",
+                                    icon: "waveform",
+                                    badge: singleTrack.Codec?.uppercased() ?? "ACTIVE"
+                                )
+                            } else {
+                                ForEach(Array(availableAudioTracks.enumerated()), id: \.offset) { index, track in
+                                    let isSelected = (selectedAudioTrack == track)
+                                    TVSettingsTrackOptionButton(
+                                        title: formattedStreamTitle(track, fallbackPrefix: "Audio Track", index: index, total: availableAudioTracks.count),
+                                        subtitle: nil,
+                                        icon: isSelected ? "waveform" : "speaker.wave.2",
+                                        badges: streamBadges(for: track),
+                                        isSelected: isSelected
+                                    ) {
+                                        selectAudioTrack(track)
                                     }
-                                    .padding(.horizontal, 20)
-                                    .frame(height: 50)
-                                }
-                                .buttonStyle(.card)
-
-                                ForEach(availableSubtitleTracks, id: \.self) { track in
-                                    let isSelected = selectedSubtitleTrack == track
-                                    Button(action: {
-                                        selectSubtitleTrack(track)
-                                        resetHideTimer()
-                                    }) {
-                                        HStack {
-                                            Text(track.safeDisplayName)
-                                                .foregroundColor(.white)
-                                            Spacer()
-                                            if isSelected {
-                                                Image(systemName: "checkmark")
-                                                    .foregroundColor(.blue)
-                                                    .bold()
-                                            }
-                                        }
-                                        .padding(.horizontal, 20)
-                                        .frame(height: 50)
-                                    }
-                                    .buttonStyle(.card)
+                                    .focused($focusedSettingsTarget, equals: .audio(index))
                                 }
                             }
                         }
                     }
-                    .padding(.trailing, 10)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 22)
+                }
+                .focusSection()
+            }
+            .frame(width: 560)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 32, style: .continuous)
+                        .fill(Color.black.opacity(0.34))
+
+                    Color.clear
+                        .glassEffect(.regular, in: .rect(cornerRadius: 32))
                 }
             }
-            .padding(44)
-            .frame(width: 600)
-            .background(Color.black.opacity(0.95))
-            .shadow(color: .black.opacity(0.5), radius: 20)
+            .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 1.5)
+            )
+            .shadow(color: .black.opacity(0.58), radius: 30, x: 0, y: 14)
+            .padding(.vertical, 44)
+            .padding(.trailing, 48)
+            .onAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                    if focusedSettingsTarget == nil {
+                        focusInitialSettingsTarget()
+                    }
+                }
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         .ignoresSafeArea()
+        .focusSection()
     }
 
     @ViewBuilder private var episodesOverlay: some View {
@@ -599,7 +878,7 @@ struct TVPlanktonPlayerView: View {
             VStack(alignment: .leading, spacing: 40) {
                 HStack {
                     Text("Episodes")
-                        .font(.system(size: 64, weight: .bold))
+                        .font(.system(size: 44, weight: .bold))
                         .foregroundColor(.white)
                     Spacer()
                     Button(action: {
@@ -638,15 +917,68 @@ struct TVPlanktonPlayerView: View {
     private func errorStateView(_ error: String) -> some View {
         VStack(spacing: 24) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 64)).foregroundColor(.red)
-            Text("Playback Failed").font(.title2).foregroundColor(.white).bold()
-            Text(error).foregroundColor(.gray).multilineTextAlignment(.center)
+            Text("Playback Failed").font(.system(size: 32, weight: .bold)).foregroundColor(.white)
+            Text(error).font(.system(size: 22)).foregroundColor(.gray).multilineTextAlignment(.center)
+        }
+    }
+
+    private var bufferImageOverlay: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            
+            if let item = activeItem, !appState.serverURL.isEmpty {
+                let server = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
+                let token = !appState.accessToken.isEmpty ? appState.accessToken : appState.apiKey
+                let imageURL = "\(server)/Items/\(item.Id)/Images/Primary?api_key=\(token)&maxWidth=1920&quality=85"
+                let thumbURL = "\(server)/Items/\(item.Id)/Images/Primary?api_key=\(token)&maxWidth=500&quality=80"
+                
+                ZStack {
+                    CachedAsyncImage(url: URL(string: imageURL)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                                .overlay(Color.black.opacity(0.4))
+                        default:
+                            CachedAsyncImage(url: URL(string: thumbURL)) { thumbPhase in
+                                switch thumbPhase {
+                                case .success(let thumbImage):
+                                    thumbImage
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .clipped()
+                                        .overlay(Color.black.opacity(0.4))
+                                default:
+                                    EmptyView()
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+            }
         }
     }
 
     private var loadingStateView: some View {
-        VStack(spacing: 24) {
-            ProgressView().scaleEffect(1.5)
-            Text("Loading \(activeItem?.Name ?? "")...").font(.title3).foregroundColor(.gray)
+        ZStack {
+            bufferImageOverlay
+                .allowsHitTesting(false)
+            
+            VStack(spacing: 24) {
+                ProgressView().scaleEffect(2.2).tint(.white)
+                if let item = activeItem {
+                    Text("Loading \(item.Name)...")
+                        .font(.title3.bold())
+                        .foregroundColor(.white)
+                        .shadow(radius: 6)
+                }
+            }
         }
     }
 

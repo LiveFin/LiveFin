@@ -176,150 +176,167 @@ struct DragonetMultiView: View {
     private func streamView(for index: Int) -> some View {
         if multiVM.activeStreams.indices.contains(index) {
             let vm = multiVM.activeStreams[index]
-            let isActiveAudio = (multiVM.activeAudioIndex == index)
-            
-            ZStack(alignment: .topTrailing) {
-                DragonetPlayer(
-                    player: vm.player,
-                    streamURL: vm.streamURL,
-                    isPiPActive: .constant(false),
-                    isCCEnabled: .constant(false),
-                    controlsVisible: .constant(false),
-                    onPlaybackError: { [weak vm] _ in
-                        guard let vm = vm else { return }
-                        multiVM.removeStream(vm)
-                    }
-                ) { vc in
-                    if vm.isMultiView {
-                        vm.startPlayback()
+            DragonetMultiViewStreamTile(
+                vm: vm,
+                multiVM: multiVM,
+                index: index,
+                controlsVisible: $controlsVisible,
+                onResetAutoHideTimer: resetAutoHideTimer
+            )
+            .id(ObjectIdentifier(vm))
+        }
+    }
+}
+
+private struct DragonetMultiViewStreamTile: View {
+    @ObservedObject var vm: DragonetPlayerViewModel
+    @ObservedObject var multiVM: DragonetMultiViewModel
+    let index: Int
+    @Binding var controlsVisible: Bool
+    let onResetAutoHideTimer: () -> Void
+
+    var body: some View {
+        let isActiveAudio = (multiVM.activeAudioIndex == index)
+
+        ZStack(alignment: .topTrailing) {
+            DragonetPlayer(
+                player: vm.player,
+                streamURL: vm.streamURL,
+                isPiPActive: .constant(false),
+                isCCEnabled: .constant(false),
+                controlsVisible: .constant(false),
+                onPlaybackError: { [weak vm] _ in
+                    guard let vm = vm else { return }
+                    multiVM.removeStream(vm)
+                }
+            ) { _ in
+                if vm.isMultiView {
+                    vm.startPlayback()
+                }
+            }
+
+            // Tap to switch Audio OR toggle controls if already active
+            Color.white.opacity(0.001)
+                .onTapGesture {
+                    if multiVM.activeAudioIndex == index {
+                        withAnimation { controlsVisible.toggle() }
+                        if controlsVisible { onResetAutoHideTimer() }
+                    } else {
+                        withAnimation { multiVM.activeAudioIndex = index }
+                        withAnimation { controlsVisible = true }
+                        onResetAutoHideTimer()
                     }
                 }
-                
-                // Tap to switch Audio OR toggle controls if already active
-                Color.white.opacity(0.001)
-                    .onTapGesture {
-                        if multiVM.activeAudioIndex == index {
-                            withAnimation { controlsVisible.toggle() }
-                            if controlsVisible { resetAutoHideTimer() }
-                        } else {
-                            withAnimation { multiVM.activeAudioIndex = index }
-                            withAnimation { controlsVisible = true }
-                            resetAutoHideTimer()
-                        }
-                    }
-                
-                // Top-Left Live Sports Score Badge with Team Logos (Temporarily removed, saving for 2.4.1)
-                /*
-                if let score = vm.liveGameScore {
-                    HStack(spacing: 6) {
-                        // Away Team Logo & Rank
-                        if let logo = score.awayLogoURL {
-                            AsyncImage(url: logo) { phase in
-                                if let img = phase.image {
-                                    img.resizable().aspectRatio(contentMode: .fit).frame(width: 14, height: 14)
-                                }
+
+            // Top-Left Live Sports Score Badge with Team Logos
+            if let score = vm.liveGameScore {
+                HStack(spacing: 6) {
+                    // Away Team Logo & Rank
+                    if let logo = score.awayLogoURL {
+                        AsyncImage(url: logo) { phase in
+                            if let img = phase.image {
+                                img.resizable().aspectRatio(contentMode: .fit).frame(width: 14, height: 14)
                             }
                         }
-                        if let rank = score.awayRank {
-                            Text("#\(rank)")
-                                .font(.system(size: 9, weight: .black))
-                                .foregroundColor(.yellow.opacity(0.95))
-                        }
-                        Text("\(score.awayTeamAbbr) \(score.awayScore)")
-                            .font(.caption2.bold())
-                            .foregroundColor(.white)
-                        
-                        Text("-")
-                            .font(.caption2.bold())
-                            .foregroundColor(.white.opacity(0.5))
-                        
-                        Text("\(score.homeScore)")
-                            .font(.caption2.bold())
-                            .foregroundColor(.white)
-                        if let rank = score.homeRank {
-                            Text("#\(rank)")
-                                .font(.system(size: 9, weight: .black))
-                                .foregroundColor(.yellow.opacity(0.95))
-                        }
-                        if let logo = score.homeLogoURL {
-                            AsyncImage(url: logo) { phase in
-                                if let img = phase.image {
-                                    img.resizable().aspectRatio(contentMode: .fit).frame(width: 14, height: 14)
-                                }
+                    }
+                    if let rank = score.awayRank {
+                        Text("#\(rank)")
+                            .font(.system(size: 9, weight: .black))
+                            .foregroundColor(.yellow.opacity(0.95))
+                    }
+                    Text("\(score.awayTeamAbbr) \(score.awayScore)")
+                        .font(.caption2.bold())
+                        .foregroundColor(.white)
+                    
+                    Text("-")
+                        .font(.caption2.bold())
+                        .foregroundColor(.white.opacity(0.5))
+                    
+                    Text("\(score.homeScore)")
+                        .font(.caption2.bold())
+                        .foregroundColor(.white)
+                    if let rank = score.homeRank {
+                        Text("#\(rank)")
+                            .font(.system(size: 9, weight: .black))
+                            .foregroundColor(.yellow.opacity(0.95))
+                    }
+                    if let logo = score.homeLogoURL {
+                        AsyncImage(url: logo) { phase in
+                            if let img = phase.image {
+                                img.resizable().aspectRatio(contentMode: .fit).frame(width: 14, height: 14)
                             }
                         }
-                        Text(score.homeTeamAbbr)
-                            .font(.caption2.bold())
-                            .foregroundColor(.white)
-                        
-                        Text("•")
-                            .font(.caption2)
-                            .foregroundColor(.white.opacity(0.6))
-                        
-                        Text(score.statusDisplay)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundColor(score.isLive ? .red : .white.opacity(0.85))
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.black.opacity(0.78)))
-                    .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .allowsHitTesting(false)
+                    Text(score.homeTeamAbbr)
+                        .font(.caption2.bold())
+                        .foregroundColor(.white)
+                    
+                    Text("•")
+                        .font(.caption2)
+                        .foregroundColor(.white.opacity(0.6))
+                    
+                    Text(score.statusDisplay)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(score.isLive ? .red : .white.opacity(0.85))
                 }
-                */
-                
-                // Quadrant Remove Button (Only for > 2 streams)
-                if multiVM.activeStreams.count > 2 {
-                    Button {
-                        multiVM.removeStream(at: index)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.bold())
-                            .foregroundColor(.white)
-                            .padding(8)
-                            .background(Circle().fill(Color.black.opacity(0.7)))
-                    }
-                    .padding(8)
-                    .opacity(controlsVisible ? 1 : 0)
-                    .allowsHitTesting(controlsVisible)
-                    .animation(.easeOut(duration: 0.3), value: controlsVisible)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.black.opacity(0.78)))
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .allowsHitTesting(false)
+            }
+
+            // Quadrant Remove Button (Only for > 2 streams)
+            if multiVM.activeStreams.count > 2 {
+                Button {
+                    multiVM.removeStream(at: index)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.bold())
+                        .foregroundColor(.white)
+                        .padding(8)
+                        .background(Circle().fill(Color.black.opacity(0.7)))
                 }
-                
-                // Bottom Labels
-                VStack {
-                    Spacer()
-                    HStack {
-                        if let name = vm.channel?.name {
-                            Text(name)
-                                .font(.caption.bold())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(.black.opacity(0.6)))
-                                .padding(8)
-                        }
-                        
-                        Spacer()
-                        
-                        if isActiveAudio {
-                            Image(systemName: "speaker.wave.2.fill")
-                                .font(.caption)
-                                .foregroundStyle(.white)
-                                .padding(6)
-                                .background(Circle().fill(Color.blue))
-                                .padding(8)
-                        }
-                    }
-                }
+                .padding(8)
                 .opacity(controlsVisible ? 1 : 0)
+                .allowsHitTesting(controlsVisible)
                 .animation(.easeOut(duration: 0.3), value: controlsVisible)
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(isActiveAudio ? Color.blue : Color.white.opacity(0.15), lineWidth: isActiveAudio ? 4 : 1)
-            )
-            .clipped()
+
+            // Bottom Labels
+            VStack {
+                Spacer()
+                HStack {
+                    if let name = vm.channel?.name {
+                        Text(name)
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(.black.opacity(0.6)))
+                            .padding(8)
+                    }
+
+                    Spacer()
+
+                    if isActiveAudio {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(Circle().fill(Color.blue))
+                            .padding(8)
+                    }
+                }
+            }
+            .opacity(controlsVisible ? 1 : 0)
+            .animation(.easeOut(duration: 0.3), value: controlsVisible)
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: 4)
+                .stroke(isActiveAudio ? Color.blue : Color.white.opacity(0.15), lineWidth: isActiveAudio ? 4 : 1)
+        )
+        .clipped()
     }
 }

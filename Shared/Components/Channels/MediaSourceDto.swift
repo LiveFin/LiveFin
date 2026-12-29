@@ -23,6 +23,7 @@ struct BaseItemDto: Identifiable, Codable {
     let endDate: Date?
     let overview: String?
     let channelId: String?
+    let channelName: String?
     let mediaSources: [MediaSourceDto]?
     let officialRating: String?
     let episodeTitle: String?
@@ -32,8 +33,13 @@ struct BaseItemDto: Identifiable, Codable {
     let isPremiere: Bool?
     let isNew: Bool?
     let isMovie: Bool?
+    let isSports: Bool?
+    let isNews: Bool?
+    let isKids: Bool?
     let seriesName: String?
     let genres: [String]?
+    let runTimeTicks: Int64?
+    let primaryImageAspectRatio: Double?
     
     let timerId: String?
     let seriesTimerId: String?
@@ -48,6 +54,7 @@ struct BaseItemDto: Identifiable, Codable {
         case endDate = "EndDate"
         case overview = "Overview"
         case channelId = "ChannelId"
+        case channelName = "ChannelName"
         case mediaSources = "MediaSources"
         case officialRating = "OfficialRating"
         case episodeTitle = "EpisodeTitle"
@@ -60,11 +67,74 @@ struct BaseItemDto: Identifiable, Codable {
         case isPremiere = "IsPremiere"
         case isNew = "IsNew"
         case isMovie = "IsMovie"
+        case isSports = "IsSports"
+        case isNews = "IsNews"
+        case isKids = "IsKids"
+        case runTimeTicks = "RunTimeTicks"
+        case primaryImageAspectRatio = "PrimaryImageAspectRatio"
         case programId = "ProgramId"
         case timerId = "TimerId"
         case seriesTimerId = "SeriesTimerId"
         case seriesId = "SeriesId"
         case isSeries = "IsSeries"
+    }
+
+    init(
+        id: String?,
+        name: String?,
+        startDate: Date?,
+        endDate: Date?,
+        overview: String?,
+        channelId: String?,
+        channelName: String? = nil,
+        mediaSources: [MediaSourceDto]? = nil,
+        officialRating: String? = nil,
+        episodeTitle: String? = nil,
+        parentIndexNumber: Int? = nil,
+        indexNumber: Int? = nil,
+        isRepeat: Bool? = nil,
+        isPremiere: Bool? = nil,
+        isNew: Bool? = nil,
+        isMovie: Bool? = nil,
+        isSports: Bool? = nil,
+        isNews: Bool? = nil,
+        isKids: Bool? = nil,
+        seriesName: String? = nil,
+        genres: [String]? = nil,
+        runTimeTicks: Int64? = nil,
+        primaryImageAspectRatio: Double? = nil,
+        timerId: String? = nil,
+        seriesTimerId: String? = nil,
+        seriesId: String? = nil,
+        isSeries: Bool? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.startDate = startDate
+        self.endDate = endDate
+        self.overview = overview
+        self.channelId = channelId
+        self.channelName = channelName
+        self.mediaSources = mediaSources
+        self.officialRating = officialRating
+        self.episodeTitle = episodeTitle
+        self.parentIndexNumber = parentIndexNumber
+        self.indexNumber = indexNumber
+        self.isRepeat = isRepeat
+        self.isPremiere = isPremiere
+        self.isNew = isNew
+        self.isMovie = isMovie
+        self.isSports = isSports
+        self.isNews = isNews
+        self.isKids = isKids
+        self.seriesName = seriesName
+        self.genres = genres
+        self.runTimeTicks = runTimeTicks
+        self.primaryImageAspectRatio = primaryImageAspectRatio
+        self.timerId = timerId
+        self.seriesTimerId = seriesTimerId
+        self.seriesId = seriesId
+        self.isSeries = isSeries
     }
 
     init(from decoder: Decoder) throws {
@@ -80,6 +150,7 @@ struct BaseItemDto: Identifiable, Codable {
         endDate = try? container.decode(Date.self, forKey: .endDate)
         overview = try? container.decode(String.self, forKey: .overview)
         channelId = try? container.decode(String.self, forKey: .channelId)
+        channelName = try? container.decode(String.self, forKey: .channelName)
         mediaSources = try? container.decode([MediaSourceDto].self, forKey: .mediaSources)
         officialRating = try? container.decode(String.self, forKey: .officialRating)
         
@@ -104,6 +175,11 @@ struct BaseItemDto: Identifiable, Codable {
         isPremiere = try? container.decode(Bool.self, forKey: .isPremiere)
         isNew = try? container.decode(Bool.self, forKey: .isNew)
         isMovie = try? container.decode(Bool.self, forKey: .isMovie)
+        isSports = try? container.decode(Bool.self, forKey: .isSports)
+        isNews = try? container.decode(Bool.self, forKey: .isNews)
+        isKids = try? container.decode(Bool.self, forKey: .isKids)
+        runTimeTicks = try? container.decode(Int64.self, forKey: .runTimeTicks)
+        primaryImageAspectRatio = try? container.decode(Double.self, forKey: .primaryImageAspectRatio)
         
         timerId = try? container.decode(String.self, forKey: .timerId)
         seriesTimerId = try? container.decode(String.self, forKey: .seriesTimerId)
@@ -119,6 +195,7 @@ struct BaseItemDto: Identifiable, Codable {
         try container.encodeIfPresent(endDate, forKey: .endDate)
         try container.encodeIfPresent(overview, forKey: .overview)
         try container.encodeIfPresent(channelId, forKey: .channelId)
+        try container.encodeIfPresent(channelName, forKey: .channelName)
         try container.encodeIfPresent(mediaSources, forKey: .mediaSources)
         try container.encodeIfPresent(officialRating, forKey: .officialRating)
         try container.encodeIfPresent(episodeTitle, forKey: .episodeTitle)
@@ -130,6 +207,11 @@ struct BaseItemDto: Identifiable, Codable {
         try container.encodeIfPresent(isPremiere, forKey: .isPremiere)
         try container.encodeIfPresent(isNew, forKey: .isNew)
         try container.encodeIfPresent(isMovie, forKey: .isMovie)
+        try container.encodeIfPresent(isSports, forKey: .isSports)
+        try container.encodeIfPresent(isNews, forKey: .isNews)
+        try container.encodeIfPresent(isKids, forKey: .isKids)
+        try container.encodeIfPresent(runTimeTicks, forKey: .runTimeTicks)
+        try container.encodeIfPresent(primaryImageAspectRatio, forKey: .primaryImageAspectRatio)
         try container.encodeIfPresent(timerId, forKey: .timerId)
         try container.encodeIfPresent(seriesTimerId, forKey: .seriesTimerId)
         try container.encodeIfPresent(seriesId, forKey: .seriesId)

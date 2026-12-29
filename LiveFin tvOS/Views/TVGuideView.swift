@@ -129,7 +129,7 @@ struct TVGuideView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let program = currentlyFocusedItem {
                     Text(program.name ?? "Untitled")
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 36, weight: .bold))
                         .lineLimit(1)
                     
                     HStack(spacing: 8) {
@@ -143,16 +143,16 @@ struct TVGuideView: View {
                         Text("| \(timeRangeString(for: program))")
                             .foregroundColor(.secondary)
                     }
-                    .font(.callout)
+                    .font(.system(size: 22, weight: .medium))
                     
                     Text(program.overview ?? "No description available.")
-                        .font(.subheadline)
+                        .font(.system(size: 22))
                         .foregroundColor(.gray)
                         .lineLimit(2)
                         .padding(.top, 2)
                 } else {
                     Text("Select a program to view details.")
-                        .font(.title3)
+                        .font(.system(size: 26, weight: .medium))
                         .foregroundColor(.gray)
                 }
             }
@@ -176,7 +176,7 @@ struct TVGuideView: View {
             }
             Text("Refresh")
         }
-        .font(.subheadline.weight(.medium))
+        .font(.system(size: 22, weight: .medium))
         .foregroundColor(.white)
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -213,7 +213,7 @@ struct TVGuideView: View {
                     Color.clear.frame(height: tvHeaderHeight)
                         .overlay(
                             Text(dateFormatter.string(from: selectedDay))
-                                .font(.subheadline.bold())
+                                .font(.system(size: 20, weight: .bold))
                                 .foregroundColor(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.leading, 16)
@@ -292,10 +292,10 @@ struct TVGuideView: View {
             HStack(spacing: 12) {
                 VStack(spacing: 4) {
                     if channel.userData?.isFavorite == true {
-                        Image(systemName: "heart.fill").foregroundColor(.gray).font(.caption2)
+                        Image(systemName: "heart.fill").foregroundColor(.gray).font(.system(size: 16))
                     }
                     Text(channel.number ?? "")
-                        .font(.caption)
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundColor(.gray)
                 }
                 .frame(width: 40)
@@ -305,8 +305,7 @@ struct TVGuideView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4))
                 
                 Text(channel.name ?? "Channel")
-                    .font(.callout)
-                    .bold()
+                    .font(.system(size: 22, weight: .semibold))
                     .lineLimit(2)
                     .foregroundColor(.white)
                 
@@ -346,9 +345,9 @@ struct TVGuideView: View {
                     .offset(x: x)
                 
                 Text(timeFormatterSmall.string(from: ts))
-                    .font(.subheadline)
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundColor(.gray)
-                    .offset(x: x + 8, y: 8)
+                    .offset(x: x + 8, y: 10)
             }
             
             if let x = nowX {
@@ -403,12 +402,11 @@ struct TVGuideView: View {
                         if b.isRecording {
                             Image(systemName: "record.circle")
                                 .foregroundColor(.red)
-                                .font(.caption.bold())
+                                .font(.system(size: 18, weight: .bold))
                         }
                         
                         Text(b.item.name ?? "Untitled")
-                            .font(.callout)
-                            .fontWeight(isFocused ? .bold : .medium)
+                            .font(.system(size: 22, weight: isFocused ? .bold : .semibold))
                             .foregroundColor(isFocused ? .white : .white.opacity(0.9))
                             .shadow(color: isFocused ? .black.opacity(0.6) : .clear, radius: 1, x: 0, y: 1)
                             .lineLimit(1)
@@ -416,7 +414,7 @@ struct TVGuideView: View {
                     
                     if b.w >= 140 && !b.formattedTimeString.isEmpty {
                         Text(b.formattedTimeString)
-                            .font(.caption2)
+                            .font(.system(size: 18, weight: .medium))
                             .foregroundColor(isFocused ? .white.opacity(0.85) : .white.opacity(0.6))
                             .lineLimit(1)
                     }

@@ -31,75 +31,86 @@ struct RecordingsView: View {
     @State private var activeStreamProgram: JFProgram?
     @State private var isResolvingStreamId: String? = nil
     
-    init(appState: AppState) {
+    let embeddedInNavigation: Bool
+    
+    init(appState: AppState, embeddedInNavigation: Bool = true) {
+        self.embeddedInNavigation = embeddedInNavigation
         _viewModel = StateObject(wrappedValue: RecordingsViewModel(appState: appState))
     }
     
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("Recordings", selection: $selectedTab) {
-                    Text("Scheduled").tag(0)
-                    Text("Recorded").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-                
-                if selectedTab == 0 {
-                    if viewModel.isScheduledLoading && viewModel.scheduledTimers.isEmpty && viewModel.scheduledSeriesTimers.isEmpty {
-                        Spacer()
-                        ProgressView("Loading Scheduled Recordings...")
-                        Spacer()
-                    } else if viewModel.scheduledTimers.isEmpty && viewModel.scheduledSeriesTimers.isEmpty {
-                        emptyScheduledState
-                    } else {
-                        scheduledList
-                    }
+        if embeddedInNavigation {
+            NavigationStack {
+                mainContent
+                    .navigationTitle("DVR")
+                    .toolbarTitleDisplayMode(.large)
+            }
+        } else {
+            mainContent
+        }
+    }
+    
+    private var mainContent: some View {
+        VStack(spacing: 0) {
+            Picker("Recordings", selection: $selectedTab) {
+                Text("Scheduled").tag(0)
+                Text("Recorded").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            
+            if selectedTab == 0 {
+                if viewModel.isScheduledLoading && viewModel.scheduledTimers.isEmpty && viewModel.scheduledSeriesTimers.isEmpty {
+                    Spacer()
+                    ProgressView("Loading Scheduled Recordings...")
+                    Spacer()
+                } else if viewModel.scheduledTimers.isEmpty && viewModel.scheduledSeriesTimers.isEmpty {
+                    emptyScheduledState
                 } else {
-                    if viewModel.isRecordedLoading && viewModel.pastRecordings.isEmpty {
-                        Spacer()
-                        ProgressView("Loading Recordings...")
-                        Spacer()
-                    } else if viewModel.pastRecordings.isEmpty {
-                        emptyRecordedState
-                    } else {
-                        recordedList
-                    }
+                    scheduledList
+                }
+            } else {
+                if viewModel.isRecordedLoading && viewModel.pastRecordings.isEmpty {
+                    Spacer()
+                    ProgressView("Loading Recordings...")
+                    Spacer()
+                } else if viewModel.pastRecordings.isEmpty {
+                    emptyRecordedState
+                } else {
+                    recordedList
                 }
             }
-            .navigationTitle("DVR")
-            .toolbarTitleDisplayMode(.large)
-            .task {
-                await viewModel.fetchAll()
-            }
-            .refreshable {
-                await viewModel.fetchAll()
-            }
-            .sheet(item: $activeEditTimer) { editType in
-                switch editType {
-                case .single(let id):
-                    TimerEditView(timerId: id, isSeries: false) {
-                        Task { await viewModel.fetchAll() }
-                    }
-                    .environmentObject(appState)
-                case .series(let id):
-                    TimerEditView(timerId: id, isSeries: true) {
-                        Task { await viewModel.fetchAll() }
-                    }
-                    .environmentObject(appState)
+        }
+        .task {
+            await viewModel.fetchAll()
+        }
+        .refreshable {
+            await viewModel.fetchAll()
+        }
+        .sheet(item: $activeEditTimer) { editType in
+            switch editType {
+            case .single(let id):
+                TimerEditView(timerId: id, isSeries: false) {
+                    Task { await viewModel.fetchAll() }
                 }
-            }
-            .fullScreenCover(item: $activeStreamURLItem) { item in
-                DragonetPlayerView(
-                    streamURL: item.url,
-                    channel: activeStreamChannel,
-                    program: activeStreamProgram,
-                    appState: appState,
-                    onPlaybackError: { _ in activeStreamURLItem = nil }
-                )
+                .environmentObject(appState)
+            case .series(let id):
+                TimerEditView(timerId: id, isSeries: true) {
+                    Task { await viewModel.fetchAll() }
+                }
                 .environmentObject(appState)
             }
+        }
+        .fullScreenCover(item: $activeStreamURLItem) { item in
+            DragonetPlayerView(
+                streamURL: item.url,
+                channel: activeStreamChannel,
+                program: activeStreamProgram,
+                appState: appState,
+                onPlaybackError: { _ in activeStreamURLItem = nil }
+            )
+            .environmentObject(appState)
         }
     }
     
@@ -230,6 +241,7 @@ struct RecordingsView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
     
     // MARK: - Timer Row
@@ -484,6 +496,7 @@ struct RecordingsView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
     
     // MARK: - Helpers

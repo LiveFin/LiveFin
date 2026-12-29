@@ -68,6 +68,10 @@ final class GlobalPlayerCoordinator: ObservableObject {
         }
     }
 
+    func suppressAutoLaunch() {
+        hasAutoLaunched = true
+    }
+
     func autoLaunchLastWatchedIfNeeded(channels: [JFChannel], appState: AppState) {
         guard !hasAutoLaunched, !channels.isEmpty else { return }
         hasAutoLaunched = true
@@ -126,23 +130,31 @@ struct TVRootView: View {
     @StateObject private var homeVM = HomeViewModel()
     @StateObject private var coordinator = GlobalPlayerCoordinator()
 
+    @State private var selectedTab: Int = 0
+    @State private var deepLinkedProgram: JFProgram? = nil
+    @State private var pendingDeepLink: TopShelfDeepLink? = nil
+
     var body: some View {
         Group {
             if appState.isLoggedIn {
                 ZStack(alignment: .topTrailing) {
                     // Main App Navigation Shell
-                    TabView {
-                        TVHomeView()
+                    TabView(selection: $selectedTab) {
+                        TVHomeView(deepLinkedProgram: $deepLinkedProgram)
                             .tabItem { Label("Home", systemImage: "house") }
+                            .tag(0)
 
                         TVChannelsView()
                             .tabItem { Label("Channels", systemImage: "tv") }
+                            .tag(1)
 
                         TVGuideView()
                             .tabItem { Label("Guide", systemImage: "calendar") }
+                            .tag(2)
                             
                         TVLibraryView()
                             .tabItem { Label("Library", systemImage: "books.vertical") }
+                            .tag(3)
                             
                         TVSettingsView()
                             .tabItem {
@@ -154,31 +166,44 @@ struct TVRootView: View {
                                     Text(appState.username.isEmpty ? "Profile" : appState.username)
                                 }
                             }
+                            .tag(4)
                     }
                     .environmentObject(homeVM)
                     .environmentObject(coordinator)
                     .disabled(coordinator.isFullScreen)
 
                     // Overlay / PiP Layer
-                    if let channel = coordinator.activeChannel, let player = coordinator.player {
+                    if let channel = coordinator.activeChannel {
                         if coordinator.isFullScreen {
-                            TVDragonetPlayerContainer(channel: channel, player: player)
+                            TVDragonetPlayerContainer(channel: channel, player: coordinator.player)
                                 .environmentObject(appState)
                                 .environmentObject(coordinator)
+                                .environmentObject(homeVM)
                                 .transition(.opacity)
                                 .zIndex(100)
-                        } else {
+                        } else if let player = coordinator.player {
                             TVPiPOverlayView(channel: channel, player: player)
                                 .environmentObject(appState)
                                 .environmentObject(coordinator)
                                 .padding(.trailing, 60)
                                 .padding(.top, 40)
+                                .focusSection()
                                 .transition(.scale(scale: 0.8).combined(with: .opacity))
                                 .zIndex(90)
                         }
                     }
                 }
+                .onPlayPauseCommand {
+                    if coordinator.activeChannel != nil && !coordinator.isFullScreen {
+                        coordinator.returnToFullScreen()
+                    }
+                }
                 .task {
+                    appState.syncTopShelfSession()
+                    if let link = pendingDeepLink {
+                        pendingDeepLink = nil
+                        await executeTopShelfDeepLink(link)
+                    }
                     guard homeVM.channels.isEmpty, !appState.serverURL.isEmpty else { return }
                     await homeVM.refresh(appState: appState, force: false)
                     coordinator.autoLaunchLastWatchedIfNeeded(channels: homeVM.channels, appState: appState)
@@ -189,6 +214,103 @@ struct TVRootView: View {
             } else {
                 TVLoginView()
             }
+        }
+        .onOpenURL { url in
+            handleIncomingURL(url)
+        }
+        .onChange(of: appState.isLoggedIn) { _, loggedIn in
+            if loggedIn, let link = pendingDeepLink {
+                pendingDeepLink = nil
+                Task {
+                    await executeTopShelfDeepLink(link)
+                }
+            }
+        }
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        guard let deepLink = TopShelfDeepLink(url: url) else { return }
+        coordinator.suppressAutoLaunch()
+
+        if appState.isLoggedIn {
+            Task {
+                await executeTopShelfDeepLink(deepLink)
+            }
+        } else {
+            pendingDeepLink = deepLink
+        }
+    }
+
+    @MainActor
+    private func executeTopShelfDeepLink(_ deepLink: TopShelfDeepLink) async {
+        coordinator.suppressAutoLaunch()
+
+        switch deepLink {
+        case .playChannel(let channelId, let channelName, _):
+            let resolvedChannel: JFChannel = {
+                if let existing = homeVM.channels.first(where: { $0.id == channelId }) {
+                    return existing
+                }
+                let fallbackName = channelName ?? appState.channelNames[channelId] ?? "Live TV"
+                return JFChannel(id: channelId, name: fallbackName)
+            }()
+            coordinator.startChannelPlayback(resolvedChannel, appState: appState, fullScreen: true)
+
+        case .openProgram(let programId, let channelId, let channelName, let programName):
+            if coordinator.isFullScreen {
+                coordinator.minimizeToPiP()
+            }
+            selectedTab = 0
+
+            if let existing = homeVM.onNow.first(where: { $0.id == programId }) {
+                deepLinkedProgram = existing
+                return
+            }
+
+            if let fetched = await fetchFullProgram(programId: programId) {
+                deepLinkedProgram = fetched
+                return
+            }
+
+            var fallbackJSON: [String: Any] = [
+                "Id": programId,
+                "Name": programName ?? "Live Program"
+            ]
+            if let channelId, !channelId.isEmpty {
+                fallbackJSON["ChannelId"] = channelId
+            }
+            if let channelName, !channelName.isEmpty {
+                fallbackJSON["ChannelName"] = channelName
+            }
+            deepLinkedProgram = JFProgram(json: fallbackJSON)
+        }
+    }
+
+    private func fetchFullProgram(programId: String) async -> JFProgram? {
+        guard !appState.serverURL.isEmpty, !appState.accessToken.isEmpty else { return nil }
+        let base = appState.serverURL.hasSuffix("/") ? String(appState.serverURL.dropLast()) : appState.serverURL
+        guard var components = URLComponents(string: "\(base)/LiveTv/Programs/\(programId)") else {
+            return nil
+        }
+        if !appState.userID.isEmpty {
+            components.queryItems = [URLQueryItem(name: "userId", value: appState.userID)]
+        }
+        guard let url = components.url else { return nil }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(appState.getAuthorizationHeader(includeToken: true), forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  http.statusCode == 200,
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return nil
+            }
+            return JFProgram(json: json)
+        } catch {
+            return nil
         }
     }
     
@@ -218,24 +340,26 @@ struct TVPiPOverlayView: View {
         Button {
             coordinator.returnToFullScreen()
         } label: {
-            ZStack(alignment: .topTrailing) {
+            ZStack(alignment: .bottomTrailing) {
                 DragonetPlayerPlayer(player: player, canBecomeFocused: false)
                     .frame(width: 440, height: 247.5)
                     .background(Color.black)
                     .cornerRadius(16)
                 
-                // Dismiss / Close Button
-                Button {
-                    coordinator.closePlayback(appState: appState)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.black.opacity(0.75)))
+                if isFocused {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("Full Screen")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.8)))
+                    .padding(12)
+                    .transition(.opacity)
                 }
-                .buttonStyle(.plain)
-                .padding(12)
             }
             .frame(width: 440, height: 247.5)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -244,27 +368,53 @@ struct TVPiPOverlayView: View {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.2), lineWidth: isFocused ? 4 : 1)
             )
             .scaleEffect(isFocused ? 1.08 : 1.0)
-            .shadow(color: .black.opacity(isFocused ? 0.8 : 0.4), radius: isFocused ? 20 : 10, x: 0, y: 6)
-            .animation(.easeOut(duration: 0.2), value: isFocused)
+            .shadow(color: isFocused ? Color.white.opacity(0.35) : Color.black.opacity(0.4), radius: isFocused ? 16 : 8, x: 0, y: 6)
+            .animation(.spring(response: 0.25, dampingFraction: 0.75), value: isFocused)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TVClearButtonStyle())
         .focused($isFocused)
     }
 }
 
 struct TVDragonetPlayerContainer: View {
     let channel: JFChannel
-    let player: AVPlayer
+    let player: AVPlayer?
     
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var coordinator: GlobalPlayerCoordinator
+    @EnvironmentObject var homeVM: HomeViewModel
+    
+    private var programMap: [String: JFProgram] {
+        var map: [String: JFProgram] = [:]
+        for prog in homeVM.onNow {
+            if let cid = prog.channelId {
+                map[cid] = prog
+            }
+        }
+        return map
+    }
     
     var body: some View {
-        TVDragonetPlayerView(channel: channel, customPlayer: player) {
-            coordinator.minimizeToPiP()
-        }
-        .onExitCommand {
-            coordinator.minimizeToPiP()
-        }
+        TVDragonetPlayerView(
+            channel: channel,
+            customPlayer: player,
+            initialChannels: homeVM.channels,
+            initialPrograms: programMap,
+            onMinimize: {
+                coordinator.minimizeToPiP()
+            },
+            onChannelChanged: { newChannel in
+                coordinator.activeChannel = newChannel
+                UserDefaults.standard.set(newChannel.id, forKey: "lastWatchedChannelId")
+                UserDefaults.standard.set(newChannel.name, forKey: "lastWatchedChannelName")
+            },
+            onPlayerChanged: { newPlayer in
+                if let newPlayer = newPlayer {
+                    coordinator.player = newPlayer
+                    coordinator.isPlaying = true
+                    coordinator.isBuffering = false
+                }
+            }
+        )
     }
 }

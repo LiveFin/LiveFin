@@ -235,13 +235,13 @@ struct TVMediaItemDetailView: View {
                                 .buttonStyle(.card)
                                 
                                 Text(episode.Name)
-                                    .font(.system(size: 24, weight: .medium)) // Fixed sizing
+                                    .font(.system(size: 26, weight: .semibold))
                                     .lineLimit(1)
                                     .frame(width: 320, alignment: .leading)
                                 
                                 if let minutes = episode.runtimeMinutes {
                                     Text("\(minutes) min")
-                                        .font(.system(size: 20))
+                                        .font(.system(size: 22))
                                         .foregroundColor(.secondary)
                                 }
                             }
@@ -292,7 +292,7 @@ struct TVMediaItemDetailView: View {
                                 .buttonStyle(.card)
                                 
                                 Text(relatedItem.Name)
-                                    .font(.system(size: 24, weight: .medium)) // Fixed sizing
+                                    .font(.system(size: 26, weight: .semibold))
                                     .lineLimit(1)
                                     .frame(width: 260, alignment: .leading)
                             }
@@ -394,13 +394,13 @@ struct TVCastMemberCard: View {
                 .animation(.easeOut(duration: 0.2), value: isFocused)
                 
                 Text(person.Name ?? "Unknown")
-                    .font(.system(size: 22, weight: .semibold)) // Explicit size
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
                 
                 if let role = person.Role, !role.isEmpty {
                     Text(role)
-                        .font(.system(size: 18)) // Explicit size
+                        .font(.system(size: 20))
                         .foregroundColor(.gray)
                         .lineLimit(1)
                 }

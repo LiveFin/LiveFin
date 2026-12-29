@@ -203,6 +203,14 @@ func setOnTheGoMode(_ enabled: Bool) {
     )
     isOnTheGoMode = enabled
 
+    #if os(tvOS)
+    syncTopShelfSession()
+    #endif
+
+    if enabled {
+        NotificationCenter.default.post(name: .onTheGoModeActivated, object: nil)
+    }
+
     Task {
         await fetchServerName()
         await fetchUserPermissions()
@@ -214,7 +222,7 @@ func setOnTheGoMode(_ enabled: Bool) {
 @MainActor
 private func startServerReachabilityMonitoring() {
     serverReachabilityTimer?.invalidate()
-    serverReachabilityTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+    serverReachabilityTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
         Task { @MainActor [weak self] in
             await self?.enableOnTheGoModeWhenNeeded()
         }
@@ -274,6 +282,9 @@ private func activateDemoMode() {
     self.serverURL = ""
     self.apiKey = ""
     self.loginError = nil
+    #if os(tvOS)
+    syncTopShelfSession()
+    #endif
 }
 
 @MainActor
@@ -310,6 +321,9 @@ private func activateNormalUser(userId: String, userName: String, accessToken: S
 
 #if canImport(WatchConnectivity)
 WatchSyncManager.shared.sendLogin(serverURL: serverURL, accessToken: accessToken, apiKey: self.apiKey, userId: userId)
+#endif
+#if os(tvOS)
+syncTopShelfSession()
 #endif
 Task {
 await self.refreshUserProfileInfoAndImage()
@@ -460,6 +474,9 @@ if !server.isEmpty && !token.isEmpty {
 WatchSyncManager.shared.sendLogin(serverURL: server, accessToken: token, apiKey: self.apiKey, userId: self.userID)
 }
 #endif
+#if os(tvOS)
+syncTopShelfSession()
+#endif
 Task {
 await self.refreshUserProfileInfoAndImage()
 await self.fetchUserPermissions()
@@ -583,6 +600,9 @@ func resolveChannelName(for channelId: String?) async -> String? {
 @MainActor
 func logout() {
     resetState()
+    #if os(tvOS)
+    TopShelfSyncStore.clearSession()
+    #endif
     if !isDemoMode {
         let prefix = self.deviceId
         KeychainHelper.delete(key: "\(prefix)_server")
@@ -592,6 +612,22 @@ func logout() {
         KeychainHelper.delete(key: "\(prefix)_apiKey")
     }
 }
+
+#if os(tvOS)
+@MainActor
+func syncTopShelfSession() {
+    TopShelfSyncStore.syncSession(
+        serverURL: serverURL,
+        accessToken: accessToken,
+        userID: userID,
+        isLoggedIn: isLoggedIn,
+        isDemoMode: isDemoMode,
+        deviceId: deviceId,
+        clientVersion: clientVersion,
+        clientDevice: clientDevice
+    )
+}
+#endif
 
 @MainActor
 func reportPlaybackStart(itemId: String, canSeek: Bool = true, playMethod: String = "DirectPlay", repeatMode: String = "RepeatNone") {
@@ -1214,3 +1250,8 @@ func sessionDidDeactivate(_ session: WCSession) { WCSession.default.activate() }
 #endif
 }
 #endif
+extension Notification.Name {
+    static let onTheGoModeActivated = Notification.Name("LiveFinOnTheGoModeActivated")
+}
+
+

@@ -32,7 +32,7 @@ struct StreamURLItem: Identifiable, Equatable {
     }
 }
 
-struct JFProgram: Identifiable, Hashable {
+struct JFProgram: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     let overview: String?
@@ -112,16 +112,27 @@ struct JFProgram: Identifiable, Hashable {
             let afterDot = s.index(after: dot)
             let tzIndex: String.Index = {
                 if let z = s[afterDot...].firstIndex(of: "Z") { return z }
-                if let plus = s[afterDot...].firstIndex(of: "Z") { return plus }
+                if let zLower = s[afterDot...].firstIndex(of: "z") { return zLower }
+                if let plus = s[afterDot...].firstIndex(of: "+") { return plus }
                 if let minus = s[afterDot...].firstIndex(of: "-") { return minus }
                 return s.endIndex
             }()
             return String(s[..<dot]) + "." + String(String(s[afterDot..<tzIndex]).prefix(3)) + String(s[tzIndex...])
         }
         func parse(_ sIn: String) -> Date? {
-            if let d = isoFrac.date(from: sIn) ?? isoPlain.date(from: sIn) { return d }
-            let trimmed = trimFractionTo3(sIn)
-            if trimmed != sIn { return isoFrac.date(from: trimmed) ?? isoPlain.date(from: trimmed) }
+            var candidate = sIn.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !candidate.isEmpty else { return nil }
+            if let tIdx = candidate.firstIndex(of: " "), candidate.count > 10, !candidate.contains("T") {
+                candidate.replaceSubrange(tIdx...tIdx, with: "T")
+            }
+            if let d = isoFrac.date(from: candidate) ?? isoPlain.date(from: candidate) { return d }
+            let trimmed = trimFractionTo3(candidate)
+            if trimmed != candidate, let d = isoFrac.date(from: trimmed) ?? isoPlain.date(from: trimmed) { return d }
+            // Fallback for timezone-less UTC strings (e.g. "2026-12-13T19:00:00" or "2026-12-13T19:00:00.000")
+            if !trimmed.hasSuffix("Z") && !trimmed.dropFirst(10).contains("+") && !trimmed.dropFirst(10).contains("-") {
+                let withZ = trimmed + "Z"
+                if let d = isoFrac.date(from: withZ) ?? isoPlain.date(from: withZ) { return d }
+            }
             return nil
         }
         if let s = (json["StartDate"] as? String) ?? (json["StartDateUtc"] as? String) ?? (json["PremiereDate"] as? String) { self.startDate = parse(s) } else { self.startDate = nil }
@@ -174,6 +185,76 @@ struct JFProgram: Identifiable, Hashable {
         self.seriesId = other.seriesId; self.itemId = other.itemId
         self.timerId = other.timerId; self.seriesTimerId = other.seriesTimerId
         self.primaryImageAspectRatio = other.primaryImageAspectRatio
+    }
+
+    init?(baseItem item: BaseItemDto, resolvedChannelName: String? = nil) {
+        let fallbackId: String? = {
+            if let id = item.id, !id.isEmpty { return id }
+            if let cid = item.channelId, let start = item.startDate {
+                return "epg_\(cid)_\(Int(start.timeIntervalSince1970))"
+            }
+            return nil
+        }()
+        guard let resolvedId = fallbackId else { return nil }
+        self.id = resolvedId
+        self.name = item.name ?? ""
+        self.overview = item.overview
+        self.startDate = item.startDate
+        self.endDate = item.endDate
+        self.channelId = item.channelId
+        self.channelName = resolvedChannelName ?? item.channelName
+        self.isMovie = item.isMovie ?? false
+        self.isSeries = item.isSeries ?? false
+        self.isNews = item.isNews ?? false
+        self.isSports = item.isSports ?? false
+        self.isKids = item.isKids ?? false
+        self.episodeTitle = item.episodeTitle
+        self.seriesName = item.seriesName
+        self.runTimeTicks = item.runTimeTicks
+        self.officialRating = item.officialRating
+        self.genres = item.genres
+        self.parentIndexNumber = item.parentIndexNumber
+        self.indexNumber = item.indexNumber
+        self.isRepeat = item.isRepeat
+        self.isPremiere = item.isPremiere
+        self.isNew = item.isNew
+        self.seriesId = item.seriesId
+        self.itemId = item.id
+        self.timerId = item.timerId
+        self.seriesTimerId = item.seriesTimerId
+        self.primaryImageAspectRatio = item.primaryImageAspectRatio
+    }
+
+    var asBaseItemDto: BaseItemDto {
+        BaseItemDto(
+            id: id,
+            name: name,
+            startDate: startDate,
+            endDate: endDate,
+            overview: overview,
+            channelId: channelId,
+            channelName: channelName,
+            mediaSources: nil,
+            officialRating: officialRating,
+            episodeTitle: episodeTitle,
+            parentIndexNumber: parentIndexNumber,
+            indexNumber: indexNumber,
+            isRepeat: isRepeat,
+            isPremiere: isPremiere,
+            isNew: isNew,
+            isMovie: isMovie,
+            isSports: isSports,
+            isNews: isNews,
+            isKids: isKids,
+            seriesName: seriesName,
+            genres: genres,
+            runTimeTicks: runTimeTicks,
+            primaryImageAspectRatio: primaryImageAspectRatio,
+            timerId: timerId,
+            seriesTimerId: seriesTimerId,
+            seriesId: seriesId,
+            isSeries: isSeries
+        )
     }
 
     static func == (lhs: JFProgram, rhs: JFProgram) -> Bool { lhs.id == rhs.id }
@@ -872,10 +953,31 @@ struct RelatedSkeletonView: View {
 }
 
 struct LiveBadge: View {
+    private var dotSize: CGFloat {
+        #if os(tvOS)
+        14
+        #else
+        10
+        #endif
+    }
+    private var spacing: CGFloat {
+        #if os(tvOS)
+        6
+        #else
+        4
+        #endif
+    }
+
     var body: some View {
-        HStack(spacing: 4) {
-            Circle().fill(Color.red).frame(width: 10, height: 10)
-            Text("LIVE").font(.caption).foregroundColor(.red).bold()
+        HStack(spacing: spacing) {
+            Circle().fill(Color.red).frame(width: dotSize, height: dotSize)
+            Text("LIVE")
+                #if os(tvOS)
+                .font(.system(size: 18, weight: .bold))
+                #else
+                .font(.caption).bold()
+                #endif
+                .foregroundColor(.red)
         }
     }
 }
@@ -943,30 +1045,97 @@ struct UpcomingProgramRow: View {
         return notRepeat && hasEpisodeOrSeries
     }
     @ViewBuilder private var newBadge: some View {
-        Text("New").font(.caption2).foregroundColor(.white)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Color.blue).cornerRadius(4)
+        Text("New")
+            #if os(tvOS)
+            .font(.system(size: 16, weight: .bold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            #else
+            .font(.caption2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            #endif
+            .foregroundColor(.white)
+            .background(Color.blue)
+            .cornerRadius(4)
+    }
+
+    private var iconSize: CGFloat {
+        #if os(tvOS)
+        64
+        #else
+        44
+        #endif
+    }
+    private var rowSpacing: CGFloat {
+        #if os(tvOS)
+        18
+        #else
+        12
+        #endif
+    }
+    private var rowHorizontalPadding: CGFloat {
+        #if os(tvOS)
+        20
+        #else
+        12
+        #endif
+    }
+    private var rowVerticalPadding: CGFloat {
+        #if os(tvOS)
+        14
+        #else
+        8
+        #endif
+    }
+    private var titleFont: Font {
+        #if os(tvOS)
+        .system(size: 24, weight: .semibold)
+        #else
+        .headline
+        #endif
+    }
+    private var subtitleFont: Font {
+        #if os(tvOS)
+        .system(size: 20)
+        #else
+        .subheadline
+        #endif
+    }
+    private var captionFont: Font {
+        #if os(tvOS)
+        .system(size: 18)
+        #else
+        .caption
+        #endif
+    }
+    private var caption2Font: Font {
+        #if os(tvOS)
+        .system(size: 16)
+        #else
+        .caption2
+        #endif
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: rowSpacing) {
             if let cid = program.channelId {
                 ChannelImageView(baseUrl: appState.serverURL, apiKey: appState.apiKey, channelId: cid)
-                    .frame(width: 44, height: 44)
+                    .frame(width: iconSize, height: iconSize)
             } else {
-                Color.clear.frame(width: 44, height: 44)
+                Color.clear.frame(width: iconSize, height: iconSize)
             }
             VStack(alignment: .leading, spacing: 4) {
                 if showName {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(program.name).font(.headline).lineLimit(2)
+                        Text(program.name).font(titleFont).lineLimit(2)
                         if showNew { newBadge }
                     }
                 } else if showNew { newBadge }
                 let lineParts = [seasonEpisode, subtitle].compactMap { $0 }
                 if !lineParts.isEmpty {
                     Text(lineParts.joined(separator: " • "))
-                        .font(.subheadline).foregroundColor(.secondary).lineLimit(2)
+                        .font(subtitleFont).foregroundColor(.secondary).lineLimit(2)
                 }
                 if let s = program.startDate {
                     let e = program.endDate ?? program.startDate?.addingTimeInterval(program.runTimeSeconds)
@@ -979,25 +1148,25 @@ struct UpcomingProgramRow: View {
                         Text(includeDate
                              ? "\(s.formatted(date: .abbreviated, time: .shortened)) - \(e.formatted(date: .abbreviated, time: .shortened))"
                              : "\(s.formatted(date: .omitted, time: .shortened)) - \(e.formatted(date: .omitted, time: .shortened))")
-                            .font(.caption).foregroundColor(.secondary)
+                            .font(captionFont).foregroundColor(.secondary)
                     } else {
                         Text(includeDate
                              ? s.formatted(date: .abbreviated, time: .shortened)
                              : s.formatted(date: .omitted, time: .shortened))
-                            .font(.caption).foregroundColor(.secondary)
+                            .font(captionFont).foregroundColor(.secondary)
                     }
                 }
                 if let cn = displayChannelName, !cn.isEmpty {
-                    Text(cn).font(.caption2).foregroundColor(.secondary)
+                    Text(cn).font(caption2Font).foregroundColor(.secondary)
                 }
             }
             Spacer()
             if (program.startDate ?? .distantPast) > Date() {
-                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                Image(systemName: "chevron.right").font(captionFont).foregroundColor(.secondary)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, rowHorizontalPadding)
+        .padding(.vertical, rowVerticalPadding)
         .task(id: program.channelId) {
             await fetchMissingChannelName()
         }
@@ -1066,8 +1235,34 @@ struct RelatedProgramCard: View {
     private var isiPad: Bool { false }
     #endif
     private var isMovie: Bool { program.isLikelyMovie && !program.primaryImageIsLandscape }
-    private var imageWidth: CGFloat { isMovie ? 120 : 220 }
-    private var imageHeight: CGFloat { isMovie ? 180 : 124 }
+    private var imageWidth: CGFloat {
+        #if os(tvOS)
+        isMovie ? 220 : 320
+        #else
+        isMovie ? 120 : 220
+        #endif
+    }
+    private var imageHeight: CGFloat {
+        #if os(tvOS)
+        isMovie ? 330 : 180
+        #else
+        isMovie ? 180 : 124
+        #endif
+    }
+    private var titleFont: Font {
+        #if os(tvOS)
+        .system(size: 24, weight: .semibold)
+        #else
+        .caption
+        #endif
+    }
+    private var subtitleFont: Font {
+        #if os(tvOS)
+        .system(size: 20)
+        #else
+        .caption2
+        #endif
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1095,9 +1290,9 @@ struct RelatedProgramCard: View {
             }
             .frame(width: imageWidth, height: imageHeight)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            Text(program.name).font(.caption).lineLimit(2).frame(width: imageWidth, alignment: .leading)
+            Text(program.name).font(titleFont).lineLimit(2).frame(width: imageWidth, alignment: .leading)
             if let ep = program.episodeTitle, !ep.isEmpty, !isMovie {
-                Text(ep).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                Text(ep).font(subtitleFont).foregroundColor(.secondary).lineLimit(1)
             }
         }
         .frame(width: imageWidth)

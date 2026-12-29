@@ -42,7 +42,7 @@ struct TVSettingsView: View {
                 // --- Connection Info Grid ---
                 VStack(alignment: .leading, spacing: 30) {
                     Text("CONNECTION INFO")
-                        .font(.headline)
+                        .font(.system(size: 26, weight: .bold))
                         .foregroundColor(.secondary)
                         .padding(.horizontal, 60)
                     
@@ -73,18 +73,18 @@ struct TVSettingsView: View {
                         .font(.system(size: 48, weight: .bold))
                         
                     Text("Version \(appState.clientVersion)")
-                        .font(.title3)
+                        .font(.system(size: 24, weight: .medium))
                         .foregroundColor(.secondary)
                         
                     Text("LiveFin is a Live TV client app for Jellyfin.")
-                        .font(.body)
+                        .font(.system(size: 24))
                         .padding(.top, 16)
                         
                     Text("Developed by KPGamingz.")
-                        .font(.body)
+                        .font(.system(size: 22))
                         
                     Text("LiveFin is not affiliated or a part of the Jellyfin project.")
-                        .font(.caption)
+                        .font(.system(size: 20))
                         .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 60)
@@ -129,12 +129,11 @@ struct InfoCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(.headline)
+                .font(.system(size: 22, weight: .medium))
                 .foregroundColor(isFocused ? .black.opacity(0.6) : .secondary)
             
             Text(value)
-                .font(.title2)
-                .fontWeight(.medium)
+                .font(.system(size: 28, weight: .semibold))
                 .foregroundColor(isFocused ? .black : .primary)
                 .lineLimit(1)
         }
@@ -156,8 +155,7 @@ struct FocusableLogoutButton: View {
     var body: some View {
         Button(role: .destructive, action: action) {
             Text("Logout")
-                .font(.title3)
-                .fontWeight(.bold)
+                .font(.system(size: 24, weight: .bold))
                 .padding(.horizontal, 24)
                 .padding(.vertical, 8)
                 // Frame ensures the button has enough hit area for the focus engine
