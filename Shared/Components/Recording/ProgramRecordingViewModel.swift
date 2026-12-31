@@ -32,12 +32,50 @@ actor JellyfinTimerCache {
         }
         
         let task = Task<[JFTimer], Error> {
-            guard let url = URL(string: baseURL)?.appendingPathComponent("LiveTv/Timers") else { return [] }
-            var req = URLRequest(url: url)
-            req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
-            let (data, _) = try await URLSession.shared.data(for: req)
-            struct JFQueryResult: Decodable { let Items: [JFTimer] }
-            return try JSONDecoder().decode(JFQueryResult.self, from: data).Items
+            guard let baseTimerURL = URL(string: baseURL)?.appendingPathComponent("LiveTv/Timers") else { return [] }
+            
+            @Sendable func fetchFiltered(queryItems: [URLQueryItem]) async throws -> [JFTimer] {
+                var comps = URLComponents(url: baseTimerURL, resolvingAgainstBaseURL: false)
+                comps?.queryItems = queryItems
+                guard let url = comps?.url else { return [] }
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 15
+                if !token.isEmpty {
+                    req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
+                }
+                let (data, _) = try await URLSession.shared.data(for: req)
+                struct JFQueryResult: Decodable {
+                    let Items: [LossyDecodableElement<JFTimer>]?
+                    let items: [LossyDecodableElement<JFTimer>]?
+                }
+                if let decoded = try? JSONDecoder().decode(JFQueryResult.self, from: data) {
+                    return (decoded.Items ?? decoded.items ?? []).compactMap(\.value)
+                }
+                if let direct = try? JSONDecoder().decode([LossyDecodableElement<JFTimer>].self, from: data) {
+                    return direct.compactMap(\.value)
+                }
+                return []
+            }
+            
+            async let activeFetch = fetchFiltered(queryItems: [
+                URLQueryItem(name: "isActive", value: "true")
+            ])
+            async let scheduledFetch = fetchFiltered(queryItems: [
+                URLQueryItem(name: "isActive", value: "false"),
+                URLQueryItem(name: "isScheduled", value: "true")
+            ])
+            
+            let activeItems = (try? await activeFetch) ?? []
+            let scheduledItems = try await scheduledFetch
+            
+            var seen = Set<String>()
+            var combined: [JFTimer] = []
+            for item in activeItems + scheduledItems {
+                if seen.insert(item.Id).inserted {
+                    combined.append(item)
+                }
+            }
+            return combined
         }
         
         fetchTimersTask = task
@@ -169,13 +207,14 @@ final class ProgramRecordingViewModel: ObservableObject {
     private func checkExistingTimer() async {
         guard !appState.serverURL.isEmpty else { return }
         
-        var individualTimerId: String? = nil
+        var individualTimerId: String? = program.timerId
         
         do {
             let timers = try await JellyfinTimerCache.shared.getTimers(baseURL: cleanBaseURL, token: appState.accessToken)
-            if let existing = timers.first(where: { $0.ProgramId == program.id }) {
-                individualTimerId = existing.Id
-            }
+            let liveStatuses: Set<String> = ["new", "inprogress", "conflictedok"]
+            individualTimerId = timers.first(where: {
+                $0.ProgramId == program.id && liveStatuses.contains(($0.Status ?? "new").lowercased())
+            })?.Id
         } catch {
             print("Failed to check existing single timer: \(error)")
         }

@@ -42,6 +42,7 @@ struct JFTimerResponse: Decodable {
 
 // Cached ISO8601 formatters to prevent heavy allocations on every date access
 private enum ISO8601FormatterCache {
+    private static let lock = NSLock()
     static let fractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -55,7 +56,18 @@ private enum ISO8601FormatterCache {
     
     static func parse(_ string: String?) -> Date? {
         guard let string, !string.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
         return fractional.date(from: string) ?? standard.date(from: string)
+    }
+}
+
+/// Wrapper that allows array decoding to skip individual malformed elements instead of failing the entire response.
+struct LossyDecodableElement<T: Decodable>: Decodable {
+    let value: T?
+    
+    init(from decoder: Decoder) throws {
+        self.value = try? T(from: decoder)
     }
 }
 
@@ -68,7 +80,7 @@ struct JFTimer: Identifiable, Codable {
     let Overview: String?
     let StartDate: String?
     let EndDate: String?
-    let ChannelName: String?
+    private(set) var ChannelName: String?
     let Status: String?
     let PrePaddingSeconds: Int?
     let PostPaddingSeconds: Int?
@@ -87,6 +99,13 @@ struct JFTimer: Identifiable, Codable {
     // Conforms to Identifiable using Jellyfin's uppercase Id
     var id: String { Id }
     
+    func withFallbackChannelName(_ name: String) -> JFTimer {
+        guard ChannelName?.isEmpty != false, !name.isEmpty else { return self }
+        var timer = self
+        timer.ChannelName = name
+        return timer
+    }
+
     var primaryImageTag: String? {
         ProgramInfo?.ImageTags?["Primary"]
     }

@@ -14,7 +14,7 @@ import AVKit
 ///   - Tap-to-toggle gesture for the controls overlay
 ///   - 3-second auto-hide timer
 ///   - Landscape-only orientation lock when fullscreen
-final class DragonetPlayerController: AVPlayerViewController {
+final class DragonetPlayerController: AVPlayerViewController, UIGestureRecognizerDelegate {
 
     // MARK: Wired by Coordinator
 
@@ -24,6 +24,12 @@ final class DragonetPlayerController: AVPlayerViewController {
 
     /// Called on every tap inside the video area.
     var onTap: (() -> Void)?
+
+    /// Called on an upward swipe inside the video area.
+    var onSwipeUp: (() -> Void)?
+
+    /// Called on a downward swipe inside the video area.
+    var onSwipeDown: (() -> Void)?
 
     /// Fires when the auto-hide timer expires and controls should disappear.
     var onAutoHide: (() -> Void)?
@@ -43,6 +49,8 @@ final class DragonetPlayerController: AVPlayerViewController {
 
     private static let autoHideDelay: TimeInterval = 3.5
     private var hideTimer: Timer?
+    private var swipeUpGesture: UISwipeGestureRecognizer?
+    private var swipeDownGesture: UISwipeGestureRecognizer?
 
     // MARK: Lifecycle
 
@@ -54,6 +62,20 @@ final class DragonetPlayerController: AVPlayerViewController {
         tap.cancelsTouchesInView = false
         
         view.addGestureRecognizer(tap)
+
+        let swipeUp = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipeUp))
+        swipeUp.direction = .up
+        swipeUp.cancelsTouchesInView = false
+        swipeUp.delegate = self
+        view.addGestureRecognizer(swipeUp)
+        swipeUpGesture = swipeUp
+
+        let swipeDown = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipeDown))
+        swipeDown.direction = .down
+        swipeDown.cancelsTouchesInView = false
+        swipeDown.delegate = self
+        view.addGestureRecognizer(swipeDown)
+        swipeDownGesture = swipeDown
     }
     
     override func viewDidAppear(_ animated: Bool) {
@@ -76,10 +98,28 @@ final class DragonetPlayerController: AVPlayerViewController {
     override var prefersStatusBarHidden: Bool { return true }
     override var prefersHomeIndicatorAutoHidden: Bool { return true }
 
-    // MARK: Tap
+    // MARK: Gestures
 
     @objc private func handleTap() {
         onTap?()
+    }
+
+    @objc private func handleSwipeUp() {
+        onSwipeUp?()
+    }
+
+    @objc private func handleSwipeDown() {
+        onSwipeDown?()
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        if gestureRecognizer === swipeUpGesture || gestureRecognizer === swipeDownGesture {
+            return !(otherGestureRecognizer is UITapGestureRecognizer)
+        }
+        return false
     }
 
     // MARK: Auto-hide timer

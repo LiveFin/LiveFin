@@ -81,6 +81,7 @@ struct DragonetPlayer: UIViewControllerRepresentable {
         vc.view.insetsLayoutMarginsFromSafeArea = false
 
         vc.allowsPictureInPicturePlayback = false
+        vc.allowsVideoFrameAnalysis = false
         
         // Disable AVKit from hijacking the Now Playing Info Center with HLS stream metadata
         vc.updatesNowPlayingInfoCenter = false

@@ -114,6 +114,13 @@
 			);
 			target = EBA108B630DEEBE500442738 /* LiveFin Top Shelf */;
 		};
+		EBA108CE30E6C4DF00442738 /* Exceptions for "LiveFin" folder in "LiveFin" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = EBCC8A0B2DA88899003DF1A6 /* LiveFin */;
+		};
 		EBA8FA34304BC6D100ECFEDB /* Exceptions for "Shared" folder in "LiveFin Watch App" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -161,6 +168,7 @@
 		EBCC8A0E2DA88899003DF1A6 /* LiveFin */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
+				EBA108CE30E6C4DF00442738 /* Exceptions for "LiveFin" folder in "LiveFin" target */,
 				EB0B2C2B300B4F9E0079F44B /* Exceptions for "LiveFin" folder in "LiveFin tvOS" target */,
 			);
 			path = LiveFin;

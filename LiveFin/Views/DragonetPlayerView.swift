@@ -2578,7 +2578,6 @@ private var liveBadge: some View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color.black.opacity(0.4))
         .glassEffect(in: Capsule())
     }
 }
@@ -2794,26 +2793,6 @@ private struct DragonetHorizontalScrollLock: UIViewRepresentable {
                 }
                 current = view.superview
             }
-        }
-    }
-}
-
-// MARK: - View Modifiers
-
-extension View {
-    @ViewBuilder
-    func glassEffect<S: Shape>(in shape: S) -> some View {
-        if #available(iOS 26, *) {
-            self
-                .glassEffect(.regular, in: shape)
-                .clipShape(shape)
-        } else {
-            self
-                .background(
-                    shape.fill(.ultraThinMaterial)
-                         .overlay(shape.stroke(.white.opacity(0.25), lineWidth: 0.5))
-                )
-                .clipShape(shape)
         }
     }
 }

@@ -8,13 +8,16 @@
 import Foundation
 import CarPlay
 import AVFoundation
+import CoreMedia
 import MediaPlayer
 import UIKit
 
-class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
+class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPSessionConfigurationDelegate {
     
     var interfaceController: CPInterfaceController?
     var player: AVPlayer?
+    private var sessionConfiguration: CPSessionConfiguration?
+    private weak var activeListItem: CPListItem?
     
     // Metadata refresh state
     private var metadataTask: Task<Void, Never>?
@@ -26,14 +29,10 @@ class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
     
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
         self.interfaceController = interfaceController
+        self.sessionConfiguration = CPSessionConfiguration(delegate: self)
         
-        // 1. Configure Audio Session for CarPlay
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay, .allowBluetoothA2DP])
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            print("CarPlay: Failed to set audio session category - \(error)")
-        }
+        // 1. Configure Audio/Video Session for CarPlay Video
+        configureAudioSession()
         
         // 2. Add the custom "Show Video on iPhone" Button
         let showOnIphoneButton = CPNowPlayingImageButton(image: UIImage(systemName: "iphone.badge.play") ?? UIImage()) { [weak self] _ in
@@ -47,7 +46,7 @@ class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
             ]
             NotificationCenter.default.post(name: NSNotification.Name("LiveFinShowVideoOnIphone"), object: nil, userInfo: userInfo)
             
-            self.interfaceController?.popTemplate(animated: true)
+            self.interfaceController?.popTemplate(animated: true, completion: nil)
         }
         
         CPNowPlayingTemplate.shared.updateNowPlayingButtons([showOnIphoneButton])
@@ -56,7 +55,7 @@ class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
         let liveTvTemplate = createLiveTvTemplate()
         let tabBarTemplate = CPTabBarTemplate(templates: [liveTvTemplate])
         
-        interfaceController.setRootTemplate(tabBarTemplate, animated: true)
+        interfaceController.setRootTemplate(tabBarTemplate, animated: true, completion: nil)
         
         appState.restoreLogin()
         
@@ -67,11 +66,28 @@ class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
     
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         self.interfaceController = nil
+        self.sessionConfiguration = nil
+        self.activeListItem = nil
         self.player?.pause()
         self.player = nil
         self.metadataTask?.cancel()
         self.metadataTask = nil
         print("LiveFin disconnected from CarPlay.")
+    }
+    
+    private func configureAudioSession() {
+        let audioSession = AVAudioSession.sharedInstance()
+        do {
+            try audioSession.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo, options: [])
+            try audioSession.setActive(true)
+        } catch {
+            do {
+                try audioSession.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay, .allowBluetoothA2DP])
+                try audioSession.setActive(true)
+            } catch {
+                print("CarPlay: Failed to set audio session category - \(error)")
+            }
+        }
     }
     
     private func setupRemoteCommands() {
@@ -239,6 +255,13 @@ class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
                     
                     let item = CPListItem(text: channelText, detailText: detailText)
                     item.setImage(UIImage(systemName: "tv"))
+                    item.playingIndicatorLocation = .trailing
+                    item.playbackConfiguration = CPPlaybackConfiguration(
+                        preferredPresentation: .video,
+                        playbackAction: .play,
+                        elapsedTime: .zero,
+                        duration: .zero
+                    )
                     
                     // FIX #3: Strictly use the Channel Logo (channel.id), matching ChannelImageView
                     Task {
@@ -251,8 +274,13 @@ class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
                         }
                     }
                     
-                    item.handler = { [weak self] item, completion in
-                        self?.handleChannelSelection(channel: channel, program: activeProgram, completion: completion)
+                    item.handler = { [weak self] selectedItem, completion in
+                        self?.handleChannelSelection(
+                            listItem: selectedItem as? CPListItem,
+                            channel: channel,
+                            program: activeProgram,
+                            completion: completion
+                        )
                     }
                     return item
                 }
@@ -273,12 +301,14 @@ class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
         }
     }
     
-    private func handleChannelSelection(channel: LiveTvChannelDto, program: BaseItemDto?, completion: @escaping () -> Void) {
-        let tuningAlert = CPAlertTemplate(titleVariants: ["Tuning to \(channel.name ?? "Channel")..."], actions: [])
-        self.interfaceController?.presentTemplate(tuningAlert, animated: true)
-        
+    private func handleChannelSelection(
+        listItem: CPListItem?,
+        channel: LiveTvChannelDto,
+        program: BaseItemDto?,
+        completion: @escaping () -> Void
+    ) {
         Task {
-            // FIX #2: Resolve stream URL and optimize AVPlayer item for head unit audio streaming
+            // Resolve stream URL and configure AVPlayer for CarPlay video/audio streaming
             let resolvedStream = await JFOpenLiveStreamService.resolveStreamURLWithSession(
                 channelId: channel.id,
                 userId: appState.userID,
@@ -288,52 +318,53 @@ class LiveFinCarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
                 debug: true
             )
             
-            await MainActor.run {
-                self.interfaceController?.dismissTemplate(animated: true)
-            }
-            
             guard let finalUrlStr = resolvedStream.url, let finalUrl = URL(string: finalUrlStr) else {
                 await MainActor.run {
+                    completion()
                     let errorAlert = CPAlertTemplate(titleVariants: ["Playback Failed"], actions: [])
-                    self.interfaceController?.presentTemplate(errorAlert, animated: true)
+                    self.interfaceController?.presentTemplate(errorAlert, animated: true, completion: nil)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                        self.interfaceController?.dismissTemplate(animated: true)
+                        self.interfaceController?.dismissTemplate(animated: true, completion: nil)
                     }
                 }
-                completion()
                 return
             }
             
             await MainActor.run {
+                self.configureAudioSession()
+                
                 let asset = AVURLAsset(url: finalUrl)
                 let playerItem = AVPlayerItem(asset: asset)
                 
-                // Audio/CarPlay stream reliability flags
+                // Video/CarPlay stream reliability flags
                 playerItem.preferredForwardBufferDuration = 5.0
                 playerItem.canUseNetworkResourcesForLiveStreamingWhilePaused = true
                 
                 self.player?.pause()
-                self.player = AVPlayer(playerItem: playerItem)
-                self.player?.automaticallyWaitsToMinimizeStalling = true
-                self.player?.play()
+                let newPlayer = AVPlayer(playerItem: playerItem)
+                newPlayer.allowsExternalPlayback = true
+                newPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+                newPlayer.automaticallyWaitsToMinimizeStalling = true
+                self.player = newPlayer
+                newPlayer.play()
+                
+                self.activeListItem?.isPlaying = false
+                listItem?.isPlaying = true
+                self.activeListItem = listItem
                 
                 self.currentPlayingChannel = channel
                 self.currentPlayingProgram = program
                 
-                self.interfaceController?.pushTemplate(CPNowPlayingTemplate.shared, animated: true) { _, error in
-                    if let error = error {
-                        print("CarPlay: Failed to auto-push Now Playing - \(error)")
-                    }
-                }
-                
                 self.startMetadataTimer()
             }
             
-            Task {
-                await self.updateNowPlayingInfo(channel: channel, program: program)
-            }
+            await self.updateNowPlayingInfo(channel: channel, program: program)
             
-            completion()
+            await MainActor.run {
+                // Calling completion() triggers CPPlaybackConfiguration(.video) to present
+                // CarPlay's system video player (or CPNowPlayingTemplate fallback).
+                completion()
+            }
         }
     }
     

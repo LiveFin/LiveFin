@@ -5,6 +5,7 @@
 //  Created by KPGamingz on 4/12/25.
 //
 
+import CarPlay
 import UIKit
 
 @objc(AppDelegate)
@@ -15,7 +16,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         didSet {
             // Push to main thread to ensure UI layout cycle catches the update
             DispatchQueue.main.async {
-                guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+                guard let windowScene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
                 
                 // Ensure primary window background is black so foldable seams and margins never show white lines,
                 // but never touch system overlay windows (such as UITextEffectsWindow).
@@ -34,6 +35,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 }
             }
         }
+    }
+
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        if connectingSceneSession.role == .carTemplateApplication {
+            let sceneConfig = UISceneConfiguration(
+                name: "CarPlay Configuration",
+                sessionRole: connectingSceneSession.role
+            )
+            sceneConfig.sceneClass = CPTemplateApplicationScene.self
+            sceneConfig.delegateClass = LiveFinCarPlaySceneDelegate.self
+            return sceneConfig
+        }
+        return UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
